@@ -5,17 +5,26 @@ and keeps each document with the selection probability of its topic x format pai
 the mixture of ``compute_mixture.py``. The decision is a seeded hash of the document ID, so
 the selection is reproducible and does not depend on the order or the split of the files.
 
+A selection probability p above 1 (a mixture computed with ``--max_epochs`` above 1) means
+repetition: the document is written floor(p) times, plus once more with probability
+p - floor(p). The expected number of copies is p, and a higher p never removes a copy. The
+copies are written one after the other. Megatron shuffles the documents before building
+its training sequences, and copies next to each other fall on the same side of its
+train/validation split (``--split``), so a validation document has no copy in training
+(except at most one document at each file's split boundary).
+
 Writes, all through temporary files that are renamed when complete:
 
 * ``--output``: plain JSONL with ``id`` and ``text`` of the selected documents, in input
-  order, for Megatron's ``preprocess_data.py`` (which reads the ``text`` key);
-* ``--labels``: id, topic and format of each selected document, in the same
-  order, so token counts of the tokenized data can be assigned to pairs;
+  order (each copy on its own line), for Megatron's ``preprocess_data.py`` (which reads
+  the ``text`` key);
+* ``--labels``: id, topic and format of each selected document (each copy on its own
+  line), in the same order, so token counts of the tokenized data can be assigned to pairs;
 * ``--summary``: counts of input and selected documents and characters, per pair and in
-  total, with the mixture file's SHA-256.
+  total, with the mixture file's SHA-256. Selected counts include the copies.
 
 Stops with an error on a malformed line, a missing field, a label the mixture does not
-know, or a selection probability above 1 (repetition is not supported).
+know, or a selection probability below 0 or above the mixture's ``max_epochs``.
 
 Example::
 
@@ -33,6 +42,7 @@ import argparse
 import hashlib
 import json
 import logging
+import math
 import sys
 import time
 from collections.abc import Sequence
@@ -76,20 +86,40 @@ def load_probabilities(path: Path) -> dict[tuple[str, str], float]:
         path: JSON output of compute_mixture.py.
 
     Returns:
-        Probability per (topic, format).
+        Probability per (topic, format), the expected number of copies of a document.
 
     Raises:
-        ValueError: If a probability is outside [0, 1].
+        ValueError: If a probability is negative or above the mixture's ``max_epochs``.
     """
     mixture = json.loads(path.read_text(encoding="utf-8"))
+    max_epochs = mixture["settings"]["max_epochs"]
     probabilities = {}
     for pair in mixture["pairs"]:
         p = pair["selection_probability"]
-        if not 0.0 <= p <= 1.0:
-            raise ValueError(f"{path}: {pair['topic']} x {pair['format']} has selection probability {p}; "
-                             "only selection without repetition (at most 1) is supported")
-        probabilities[(pair["topic"], pair["format"])] = p
+        # The tolerance allows for rounding in compute_mixture.py's p = selected / available.
+        if not 0.0 <= p <= max_epochs * (1 + 1e-9):
+            raise ValueError(f"{path}: {pair['topic']} x {pair['format']} has selection probability {p}, "
+                             f"outside [0, max_epochs = {max_epochs}]")
+        probabilities[(pair["topic"], pair["format"])] = min(p, max_epochs)
     return probabilities
+
+
+def copies(u: float, p: float) -> int:
+    """Return the number of copies of a document.
+
+    floor(p) copies, plus one with probability p - floor(p) (when ``u`` is uniform in
+    [0, 1)). For p up to 1, this is one copy if ``u < p`` and none otherwise. The count never
+    decreases as p grows, so a mixture with higher probabilities only adds copies.
+
+    Args:
+        u: The document's pseudo-random number in [0, 1), from ``uniform``.
+        p: The selection probability of the document's pair.
+
+    Returns:
+        The number of copies to write.
+    """
+    whole = math.floor(p)
+    return whole + (1 if u < p - whole else 0)
 
 
 def uniform(doc_id: str, key: bytes) -> float:
@@ -160,11 +190,15 @@ def main(argv: Sequence[str] | None = None) -> None:
             characters = len(doc["text"])
             counts[0] += 1
             counts[1] += characters
-            if uniform(doc["id"], key) < probabilities[pair]:
-                out.write(json.dumps({"id": doc["id"], "text": doc["text"]}, ensure_ascii=False) + "\n")
-                labels_out.write(f"{doc['id']}\t{pair[0]}\t{pair[1]}\n")
-                counts[2] += 1
-                counts[3] += characters
+            n_copies = copies(uniform(doc["id"], key), probabilities[pair])
+            if n_copies:
+                record = json.dumps({"id": doc["id"], "text": doc["text"]}, ensure_ascii=False) + "\n"
+                label = f"{doc['id']}\t{pair[0]}\t{pair[1]}\n"
+                for _ in range(n_copies):
+                    out.write(record)
+                    labels_out.write(label)
+                counts[2] += n_copies
+                counts[3] += n_copies * characters
             now = time.monotonic()
             if now - last_log >= args.log_every_seconds:
                 LOGGER.info("%d documents read, %.0f per second", line_number, line_number / (now - start))
@@ -191,7 +225,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     tmp_labels.replace(labels_path)
     # The summary last: its presence means the selection is complete.
     tmp_summary.replace(args.summary)
-    LOGGER.info("Selected %d of %d documents (%.2f%% of the characters) in %.0f s; wrote %s",
+    LOGGER.info("Selected %d documents (copies included) from %d (%.2f%% of the characters) in %.0f s; "
+                "wrote %s",
                 totals[2], totals[0], 100 * totals[3] / max(totals[1], 1), time.monotonic() - start, args.output)
 
 
