@@ -11,7 +11,9 @@
 # e.g. bash submit_classify_leftovers.sh 23784568
 #
 # The languages (default: those in classify_hplt_common.sh, deu_Latn spa_Latn fin_Latn) must be
-# those of the array that is waited for, as they decide which files are checked.
+# those of the array that is waited for, as they decide which files are checked. So must the
+# collection: for an array of another collection than clean, run with the same
+# HPLT_COLLECTION, e.g. HPLT_COLLECTION=noisy bash submit_classify_leftovers.sh <job> eus_Latn.
 #
 # Waiting: squeue is asked every 10 minutes whether any task of the array is still in the
 # queue (in any state but an end state such as COMPLETED or TIMEOUT). An squeue failure is
@@ -45,7 +47,7 @@ declare -A rates=([deu_Latn]=80 [spa_Latn]=87 [fin_Latn]=66 [hun_Latn]=63)
 default_rate=60
 fallback_minutes=$(( 48 * 60 ))
 max_minutes=$(( 72 * 60 ))  # small-g's longest time limit
-counts_dir="/scratch/project_462001516/users/tarkkaot/hplt-sampler/counts/v4"  # clean collection
+counts_dir="$counts_root"  # of the collection (classify_hplt_common.sh)
 
 # sbatch resolves classify_hplt.sh's relative log paths from the directory it runs in.
 cd /scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer/hpc/lumi
@@ -85,7 +87,6 @@ array_in_queue() {
 estimate_minutes() {
     local input="$1"
     local language name count_file count done_lines remaining rate
-    [[ "$collection" == "clean" ]] || return 1
     language=$(basename "$(dirname "$input")")
     name=$(basename "$input" .jsonl.zst)
     count_file="$counts_dir/$language/$name.jsonl.zst.json"
@@ -111,7 +112,7 @@ estimate_minutes() {
 submit_array() {
     local spec="$1" limit="$2" out
     while true; do
-        if out=$(sbatch --parsable --array="$spec" --time="$limit" classify_hplt.sh "${languages[@]}" 2>&1); then
+        if out=$(HPLT_COLLECTION="$collection" sbatch --parsable --array="$spec" --time="$limit" classify_hplt.sh "${languages[@]}" 2>&1); then
             echo "${out%%;*}"
             return 0
         fi
@@ -172,7 +173,7 @@ for i in "${pending[@]}"; do
 done
 
 spec=$(IFS=,; echo "${pending[*]}")
-log "Submitting: sbatch --array=$spec --time=$(time_limit "$longest") classify_hplt.sh ${languages[*]}"
+log "Submitting: ${submit_env}sbatch --array=$spec --time=$(time_limit "$longest") classify_hplt.sh ${languages[*]}"
 new_job=$(submit_array "$spec" "$(time_limit "$longest")")
 log "Submitted array $new_job"
 

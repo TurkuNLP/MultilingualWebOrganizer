@@ -96,8 +96,8 @@ if [[ "$mode" == "list" ]]; then
         echo "Node $k: ${#node_files[@]} files, $(( set_bytes[k] / 1000000000 )) GB"
         printf '    %s\n' "${node_files[@]}"
     done
-    echo "${#files[@]} files of ${languages[*]} on $nodes nodes: submit with" \
-        "sbatch --array=0-$(( nodes - 1 )) classify_hplt_node.sh $nodes${*:+ $*}"
+    echo "${#files[@]} files of ${languages[*]} ($collection) on $nodes nodes: submit with" \
+        "${submit_env}sbatch --array=0-$(( nodes - 1 )) classify_hplt_node.sh $nodes${*:+ $*}"
     exit 0
 fi
 
@@ -111,7 +111,7 @@ if [[ -n "${TEST_DOCUMENTS:-}" ]]; then
 fi
 
 echo "Job ${SLURM_JOB_ID} (array ${SLURM_ARRAY_JOB_ID}_$task, node set $task of $nodes) on $(hostname) at $(date)"
-echo "Languages: ${languages[*]}"
+echo "Languages: ${languages[*]}; collection: $collection"
 echo "${#node_files[@]} files, $(( set_bytes[task] / 1000000000 )) GB in all; $gpus_per_node at a time"
 echo "Output root: $output_root"
 command -v squeue > /dev/null || { echo "squeue not found; it is needed to check for stale locks" >&2; exit 1; }

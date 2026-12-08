@@ -18,8 +18,9 @@
 # How to run on LUMI (submit from this directory so relative log paths resolve):
 #   cd /scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer/hpc/lumi
 #   sbatch label_proportions.sh deu_Latn
+#   HPLT_COLLECTION=noisy sbatch label_proportions.sh eus_Latn   # another collection
 #
-# Output: results/statistics/classifier_label_proportions/hplt-4.0-clean/<language>.json; the
+# Output: results/statistics/classifier_label_proportions/hplt-4.0-<collection>/<language>.json; the
 # proportions are also printed as tables in the job's .err log.
 # Speed: one worker reads ~44,000 documents (175 MB of text) per second; German (~1.05B
 # documents) takes ~15-30 minutes with 32 workers, depending on the file system.
@@ -33,7 +34,7 @@ language="${1:?$usage}"
 source /scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer/hpc/lumi/classify_hplt_common.sh
 
 echo "Job ${SLURM_JOB_ID:-local} on $(hostname) at $(date)"
-echo "Language: $language; output root: $output_root"
+echo "Language: $language; collection: $collection; output root: $output_root"
 
 load_container_modules
 
@@ -41,5 +42,5 @@ srun singularity run -B /scratch/project_462001516 "$SIF" python \
     "$base_dir/scripts/data_analysis/label_proportions.py" \
     --input_dir "$output_root/$language" \
     --output "$base_dir/results/statistics/classifier_label_proportions/hplt-4.0-$collection/$language.json" \
-    --expected_counts_dir "/scratch/project_462001516/users/tarkkaot/hplt-sampler/counts/v4/$language" \
+    --expected_counts_dir "$counts_root/$language" \
     --workers "$SLURM_CPUS_PER_TASK"

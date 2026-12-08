@@ -4,7 +4,23 @@
 
 base_dir="/scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer"
 
-collection="clean"
+# The HPLT 4.0 collection: clean (the default), noisy or poor. Choose another one with the
+# HPLT_COLLECTION environment variable, e.g. HPLT_COLLECTION=noisy sbatch ... (sbatch passes
+# the environment on to the job). Each collection has its own input directory, output root
+# and document counts, so the collections never mix; file names (e.g. 5_1) repeat between
+# them.
+collection="${HPLT_COLLECTION:-clean}"
+[[ "$collection" =~ ^(clean|noisy|poor)$ ]] || { echo "Unknown HPLT collection '$collection' (HPLT_COLLECTION): use clean, noisy or poor" >&2; exit 1; }
+# hplt-sampler's per-file document counts of the collection, which check the labelled output
+# (label_proportions.sh) and size time limits (submit_classify_leftovers.sh).
+if [[ "$collection" == "clean" ]]; then
+    counts_root="/scratch/project_462001516/users/tarkkaot/hplt-sampler/counts/v4"
+else
+    counts_root="/scratch/project_462001516/users/tarkkaot/hplt-sampler/counts/v4-$collection"
+fi
+# Put before the sbatch commands that the launchers print, so they name the same collection.
+submit_env=""
+[[ "$collection" == "clean" ]] || submit_env="HPLT_COLLECTION=$collection "
 # The default languages, used when a launcher is given none. The file list, and so the task
 # numbers and node sets, depend on the languages: resubmit a run with the same languages.
 default_languages=(deu_Latn spa_Latn fin_Latn)

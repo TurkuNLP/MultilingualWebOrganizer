@@ -41,8 +41,13 @@
 #   # retried every 10 minutes. The running cap (20) is per chunk, and two chunks fit in the
 #   # limit at once, so up to 40 tasks run at a time.
 #   bash submit_array_in_chunks.sh 0-325 100 20 classify_hplt.sh
+#   # Another collection than clean (see classify_hplt_common.sh): set HPLT_COLLECTION for
+#   # list, pending and sbatch alike, e.g. the noisy collection of Basque:
+#   HPLT_COLLECTION=noisy bash classify_hplt.sh list eus_Latn
+#   HPLT_COLLECTION=noisy sbatch --array=0-7 --time=12:00:00 classify_hplt.sh eus_Latn
 #
-# Output: results/classifier_predictions/mmbert-1/hplt-4.0-<collection>/<language>/
+# Output (collection: clean unless HPLT_COLLECTION says otherwise):
+# results/classifier_predictions/mmbert-1/hplt-4.0-<collection>/<language>/
 # <shard>_<part>.jsonl.zst, with metadata.json (models, label order, settings) next to the
 # language directories. A task whose file is finished exits at once, and a task that was cut
 # off (time limit, node failure) continues its file when resubmitted, so resubmitting the same
@@ -63,8 +68,8 @@ list_hplt_files
 
 if [[ "$mode" == "list" ]]; then
     for i in "${!files[@]}"; do echo "$i ${files[$i]}"; done
-    echo "${#files[@]} files of ${languages[*]}: submit with --array=0-$(( ${#files[@]} - 1 ))" \
-        "classify_hplt.sh${*:+ $*}"
+    echo "${#files[@]} files of ${languages[*]} ($collection): submit with" \
+        "${submit_env}sbatch --array=0-$(( ${#files[@]} - 1 )) classify_hplt.sh${*:+ $*}"
     exit 0
 fi
 
@@ -84,8 +89,8 @@ if [[ "$mode" == "pending" ]]; then
     if (( ${#pending[@]} == 0 )); then
         echo "All ${#files[@]} files of ${languages[*]} are finished"
     else
-        echo "${#pending[@]} of ${#files[@]} files of ${languages[*]} are not finished: submit with" \
-            "--array=$(IFS=,; echo "${pending[*]}") classify_hplt.sh${*:+ $*}"
+        echo "${#pending[@]} of ${#files[@]} files of ${languages[*]} ($collection) are not finished: submit with" \
+            "${submit_env}sbatch --array=$(IFS=,; echo "${pending[*]}") classify_hplt.sh${*:+ $*}"
     fi
     exit 0
 fi
@@ -95,7 +100,7 @@ task="${SLURM_ARRAY_TASK_ID:?Submit as an array job (sbatch --array=...), or run
 input="${files[$task]}"
 
 echo "Job ${SLURM_JOB_ID:-local} (array ${SLURM_ARRAY_JOB_ID:-}_$task) on $(hostname) at $(date)"
-echo "Languages: ${languages[*]}"
+echo "Languages: ${languages[*]}; collection: $collection"
 echo "Input: $input"
 echo "Output root: $output_root"
 
