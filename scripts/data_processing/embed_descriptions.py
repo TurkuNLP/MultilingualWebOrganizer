@@ -10,14 +10,16 @@ length again. Qwen3-Embedding is trained so that such a prefix is itself an embe
 (Matryoshka representation learning), and doing the cut here keeps it independent of vLLM's
 support for it.
 
-Every description file must cover exactly the documents of its input file; a partial or extra
-file stops the script, so an unfinished description job can't go unnoticed.
+Every input document must be either described (``<language>.jsonl``) or listed as failed
+(``<language>.failed.jsonl``, written by ``describe_documents.py`` when no attempt gave a valid
+answer), and not both; anything else stops the script, so an unfinished description job can't go
+unnoticed. Failed pages have no description and are not embedded; ``metadata.json`` counts them.
 
 Outputs in ``--output-dir``:
 
 - ``index.tsv``: language and document ID of each embedding row, in row order;
 - ``<field>.npy``: float16 array of shape (documents, dimensions) per field;
-- ``metadata.json``: the model, dimensions, instructions and document counts.
+- ``metadata.json``: the model, dimensions, instructions, and embedded and failed document counts.
 
 Example:
     python scripts/data_processing/embed_descriptions.py \\
@@ -104,29 +106,53 @@ def read_ids(path: Path) -> Iterator[str]:
             yield record_id
 
 
-def load_descriptions(
-    descriptions_dir: Path, input_dir: Path, languages: Sequence[str], fields: Sequence[str]
-) -> tuple[list[tuple[str, str]], dict[str, list[str]]]:
-    """Read the chosen fields of every description, checking each file is complete.
+def read_failed_ids(path: Path) -> set[str]:
+    """Return the IDs of a failure file of ``describe_documents.py``, if there is one.
 
     Args:
-        descriptions_dir: Directory of description files.
+        path: ``<language>.failed.jsonl``.
+
+    Returns:
+        The IDs; empty if the file doesn't exist.
+
+    Raises:
+        ValueError: If an ID repeats.
+    """
+    if not path.exists():
+        return set()
+    ids = list(read_ids(path))
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"Repeated id in {path}")
+    return set(ids)
+
+
+def load_descriptions(
+    descriptions_dir: Path, input_dir: Path, languages: Sequence[str], fields: Sequence[str]
+) -> tuple[list[tuple[str, str]], dict[str, list[str]], dict[str, int]]:
+    """Read the chosen fields of every description, checking each language is complete.
+
+    Args:
+        descriptions_dir: Directory of description and failure files.
         input_dir: Directory of the input files that were described.
         languages: Languages to read.
         fields: Description fields to return.
 
     Returns:
-        The (language, id) of each row, and the text of each field in the same row order.
+        The (language, id) of each row, the text of each field in the same row order, and the
+        number of failed (not described) documents per language.
 
     Raises:
-        ValueError: If a description file doesn't cover exactly its input's documents, an ID
-            repeats, or a field is missing or empty.
+        ValueError: If the described and failed documents of a language aren't exactly its input
+            documents, a document is both, an ID repeats, or a field is missing or empty.
     """
     index: list[tuple[str, str]] = []
     texts: dict[str, list[str]] = {field: [] for field in fields}
+    failed_counts: dict[str, int] = {}
     for language in languages:
         description_path = descriptions_dir / f"{language}.jsonl"
+        failed_path = descriptions_dir / f"{language}.failed.jsonl"
         expected = set(read_ids(input_dir / f"{language}.jsonl"))
+        failed = read_failed_ids(failed_path)
         seen: set[str] = set()
         with description_path.open(encoding="utf-8") as handle:
             for line_number, line in enumerate(handle, start=1):
@@ -143,13 +169,22 @@ def load_descriptions(
                     if not isinstance(value, str) or not value.strip():
                         raise ValueError(f"Empty or missing {field!r} in {description_path}:{line_number}")
                     texts[field].append(value.strip())
-        if seen != expected:
+        both = seen & failed
+        if both:
+            raise ValueError(f"{language}: {len(both)} documents are both described and failed, e.g. {sorted(both)[:3]}")
+        if seen | failed != expected:
             raise ValueError(
-                f"{description_path} doesn't match {input_dir / f'{language}.jsonl'}: "
-                f"{len(expected - seen)} input documents not described, {len(seen - expected)} unknown IDs"
+                f"{description_path} and {failed_path} don't match {input_dir / f'{language}.jsonl'}: "
+                f"{len(expected - seen - failed)} input documents neither described nor failed, "
+                f"{len((seen | failed) - expected)} unknown IDs"
             )
-        LOGGER.info("%s: %d descriptions", language, len(seen))
-    return index, texts
+        failed_counts[language] = len(failed)
+        if failed:
+            LOGGER.warning("%s: %d descriptions, %d failed pages not embedded (%s)", language, len(seen), len(failed),
+                           failed_path)
+        else:
+            LOGGER.info("%s: %d descriptions", language, len(seen))
+    return index, texts, failed_counts
 
 
 def embed_texts(llm: object, texts: Sequence[str], instruction: str, dimensions: int, batch_size: int) -> np.ndarray:
@@ -203,7 +238,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if existing and not args.overwrite:
         raise FileExistsError(f"Outputs exist (use --overwrite): {[str(path) for path in existing]}")
 
-    index, texts = load_descriptions(args.descriptions_dir, args.input_dir, args.languages, args.fields)
+    index, texts, failed_counts = load_descriptions(args.descriptions_dir, args.input_dir, args.languages, args.fields)
     LOGGER.info("%d descriptions in %d languages", len(index), len(args.languages))
 
     from vllm import LLM  # type: ignore
@@ -230,6 +265,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "dimensions": args.dimensions,
         "instructions": {field: FIELD_INSTRUCTIONS[field] for field in args.fields},
         "documents": {language: sum(1 for row in index if row[0] == language) for language in args.languages},
+        "failed_documents_not_embedded": failed_counts,
         "descriptions_dir": str(args.descriptions_dir),
     }
     (args.output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")

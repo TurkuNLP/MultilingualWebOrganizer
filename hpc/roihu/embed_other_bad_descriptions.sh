@@ -12,8 +12,9 @@
 # Embed the English descriptions made by array_describe_other_bad.sh with
 # Qwen/Qwen3-Embedding-8B (scripts/data_processing/embed_descriptions.py): one array per
 # description field (genre, topic, problems, description), 1024 dimensions each.
-# Run it after every description task has finished: the script stops if a language's
-# descriptions don't cover all of its extracted pages.
+# Run it after every description task has finished: the script stops unless every extracted
+# page of a language is either described or listed in <language>.failed.jsonl (failed pages
+# are not embedded; metadata.json counts them).
 #
 # How to run on Roihu (submit from this directory so relative log paths resolve):
 #   cd /scratch/project_2020507/users/tarkkaot/MultilingualWebOrganizer/hpc/roihu
@@ -35,7 +36,7 @@ base_dir="/scratch/project_2020507/users/tarkkaot/MultilingualWebOrganizer"
 languages=(
     russian simplified_chinese arabic spanish
     hindi persian thai swahili
-    kabuverdianu tibetan waray tok_pisin
+    basque tatar cebuano haitian_creole
 )
 
 export PYTHONWARNINGS="ignore::FutureWarning"
@@ -64,3 +65,4 @@ srun python "$base_dir/scripts/data_processing/embed_descriptions.py" \
     --output-dir "$output_dir" \
     --model-name "$model" \
     --dimensions 1024
+echo "Done at $(date)"

@@ -18,15 +18,17 @@
 # How to run on Roihu (submit from this directory so relative log paths resolve):
 #   cd /scratch/project_2020507/users/tarkkaot/MultilingualWebOrganizer/hpc/roihu
 #   sbatch array_describe_other_bad.sh
-# Smoke test of one language (task 11 is tok_pisin) on 64 pages:
-#   sbatch --array=11 --partition=gputest --time=00:15:00 array_describe_other_bad.sh 64
+# Smoke test of one language (task 9 is tatar) on 64 pages:
+#   sbatch --array=9 --partition=gputest --time=00:15:00 array_describe_other_bad.sh 64
 #
 # The task number is the language's position (from 0) in the languages list below; the
-# list is 4 high-, 4 medium- and 4 low-resource languages from different regions, without
+# list is 4 high-, 4 medium- and 4 lower-resource languages from different regions, without
 # English. A task that runs out of time or stalls (20 minutes without a finished batch) can
 # be submitted again; it resumes from the descriptions already written.
 #
-# Output: results/other_bad_descriptions/Qwen3.8-27B/<language>.jsonl
+# Output: results/other_bad_descriptions/Qwen3.8-27B/<language>.jsonl, and
+# <language>.failed.jsonl for pages without a valid answer after 4 attempts (with the
+# errors). The task stops if every page of a batch fails or more than 5% of pages fail.
 
 module purge
 module load python-vllm/0.19.1
@@ -42,8 +44,10 @@ languages=(
     russian simplified_chinese arabic spanish
     # Medium resource
     hindi persian thai swahili
-    # Low resource (the clean_random sample, capped at 25,000 documents, didn't fill)
-    kabuverdianu tibetan waray tok_pisin
+    # Lower resource, but with the full 25,000 clean_random documents (2026-12-03: these
+    # replaced kabuverdianu, tibetan, waray and tok_pisin, whose clean samples didn't fill
+    # and whose pages are mostly poor quality, in languages Qwen may not understand well)
+    basque tatar cebuano haitian_creole
 )
 if (( SLURM_ARRAY_TASK_ID >= ${#languages[@]} )); then
     echo "Array task $SLURM_ARRAY_TASK_ID is out of range for ${#languages[@]} languages" >&2
@@ -86,3 +90,4 @@ srun python "$base_dir/scripts/data_processing/describe_documents.py" \
     --tensor-parallel-size "$tensor_parallel_size" \
     --max-document-tokens 8192 \
     ${max_documents_args[@]+"${max_documents_args[@]}"}
+echo "Done at $(date)"
