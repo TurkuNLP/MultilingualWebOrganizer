@@ -9,6 +9,7 @@ results/
 models/
 docs/
 figures/
+environments/
 
 
 ### Standard Python .gitignore starts here
