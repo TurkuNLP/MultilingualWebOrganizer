@@ -15,6 +15,12 @@ The mixture, by pair (top topic x top format of each document):
   most ``--max_epochs`` times its text; the budget of a pair that hits this cap goes to the
   other pairs, in proportion to their weights (water-filling), as in the paper.
 
+With ``--uniform``, every pair (Bad example and Other included) gets selection probability 1:
+the whole corpus once, unweighted. This is the data of a base model to compare the mixture
+with, for a corpus that has no tokenized base data yet (e.g. Basque clean and noisy); the
+base model then trains on a random part of it, like the base models of the other
+languages. The corpus must hold ``--margin`` times the training budget.
+
 Text is measured in characters. The token budget is converted to characters with one
 ``--chars_per_token`` ratio of the training tokenizer, so the ratio only sets the size of the
 selection and the caps, not the shares. The selection is ``--margin`` times the training
@@ -104,6 +110,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                         help="Select this many times the training budget (validation split, ratio error)")
     parser.add_argument("--max_epochs", type=float, default=1.0,
                         help="At most this many times a pair's text (1: no repetition)")
+    parser.add_argument("--uniform", action="store_true",
+                        help="Select every document once (base model data) instead of the mixture")
     return parser.parse_args(argv)
 
 
@@ -294,17 +302,29 @@ def main(argv: Sequence[str] | None = None) -> None:
     total_characters = proportions["total"]["characters"]
     budget = args.train_tokens * args.margin * args.chars_per_token
 
-    # Other pairs: their natural share of the selection, the rest goes to the WebOrganizer pairs.
     others = [p for p in pairs if p.group == "other"]
-    for pair in others:
-        pair.selected_characters = pair.weight * budget
-        if pair.selected_characters > pair.characters * args.max_epochs:
-            raise ValueError(f"{pair.topic} x {pair.format}: its natural share needs more than {args.max_epochs} epochs")
     block = [p for p in pairs if p.group == "weborganizer"]
     block_weight = sum(p.weight for p in block)
     for pair in block:
         pair.weight /= block_weight
-    water_fill(block, budget - sum(p.selected_characters for p in others), args.max_epochs)
+    if args.uniform:
+        # Base model data: every pair, Bad example included, once.
+        if args.max_epochs != 1.0:
+            raise ValueError("--uniform selects every document once; leave --max_epochs at 1")
+        if total_characters < budget:
+            raise ValueError(f"The corpus holds {total_characters:.4g} characters, less than the budget of "
+                             f"{budget:.4g} (--train_tokens x --margin x --chars_per_token)")
+        for pair in pairs:
+            pair.selected_characters = float(pair.characters)
+        budget = float(total_characters)
+    else:
+        # Other pairs: their natural share of the selection, the rest goes to the WebOrganizer pairs.
+        for pair in others:
+            pair.selected_characters = pair.weight * budget
+            if pair.selected_characters > pair.characters * args.max_epochs:
+                raise ValueError(f"{pair.topic} x {pair.format}: its natural share needs more than "
+                                 f"{args.max_epochs} epochs")
+        water_fill(block, budget - sum(p.selected_characters for p in others), args.max_epochs)
     for pair in pairs:
         pair.selection_probability = pair.selected_characters / pair.characters if pair.characters else 0.0
     selected = sum(p.selected_characters for p in pairs)
@@ -314,6 +334,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     label_shares = shares(pairs, labels, mixture, total_characters)
     capped = [p for p in pairs if p.capped]
     bad_share = sum(p.characters for p in pairs if p.group == "bad") / total_characters
+    # The natural share of the Other pairs (their weight, which --uniform leaves unused).
     other_share = sum(p.weight for p in others)
     distance = {kind: 0.5 * sum(abs(s["weborganizer_realized"] - s["weborganizer_target"])
                                 for s in label_shares[kind].values() if "weborganizer_target" in s)
@@ -325,8 +346,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     LOGGER.info("Selection: %.4g characters (~%.4g tokens, %.1f%% of the corpus), expected %d documents",
                 budget, budget / args.chars_per_token, 100 * budget / total_characters,
                 round(sum(p.documents * min(p.selection_probability, 1.0) for p in pairs)))
-    LOGGER.info("Bad example pairs dropped: %.2f%% of the corpus; Other pairs fixed at %.2f%%",
-                100 * bad_share, 100 * other_share)
+    if args.uniform:
+        LOGGER.info("Uniform: every document once, Bad example (%.2f%% of the corpus) and Other (%.2f%%) "
+                    "included; the training budget is %.1f%% of it", 100 * bad_share, 100 * other_share,
+                    100 * args.train_tokens * args.chars_per_token / total_characters)
+    else:
+        LOGGER.info("Bad example pairs dropped: %.2f%% of the corpus; Other pairs fixed at %.2f%%",
+                    100 * bad_share, 100 * other_share)
     LOGGER.info("%d WebOrganizer pairs capped at %g epochs, holding %.1f%% of the selection",
                 len(capped), args.max_epochs, 100 * sum(p.selected_characters for p in capped) / budget)
     for kind in KINDS:
@@ -343,8 +369,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             "margin": args.margin,
             "max_epochs": args.max_epochs,
             "selected_characters": budget,
-            "variant": "Bad example dropped; Other pairs at their natural share of the full corpus; "
-                       "WebOrganizer pairs by product of topic and format weights, water-filled under the cap",
+            "uniform": args.uniform,
+            "variant": ("Uniform: every document of the corpus once (base model data)" if args.uniform else
+                        "Bad example dropped; Other pairs at their natural share of the full corpus; "
+                        "WebOrganizer pairs by product of topic and format weights, water-filled under the cap"),
         },
         "summary": {
             "corpus_characters": total_characters,

@@ -39,6 +39,11 @@ Example::
         --proportions results/statistics/classifier_label_proportions/hplt-4.0-clean/spa_Latn.json \\
         --mixture results/mixtures/hplt-4.0-clean/spa_Latn/both.json \\
         --output results/mixtures/hplt-4.0-clean/spa_Latn/chars_per_token.json
+
+For a corpus of several collections, give one ``--input_dir`` and ``--proportions`` per
+collection, in the same order (e.g. ``--input_dir .../hplt-4.0-clean/eus_Latn
+.../hplt-4.0-noisy/eus_Latn --proportions .../hplt-4.0-clean/eus_Latn.json
+.../hplt-4.0-noisy/eus_Latn.json``); the result then also has an entry per collection.
 """
 
 from __future__ import annotations
@@ -72,9 +77,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         The parsed arguments.
     """
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--input_dir", type=Path, required=True,
-                        help="Directory of the language's classifier output files (*.jsonl.zst)")
-    parser.add_argument("--proportions", type=Path, required=True,
+    parser.add_argument("--input_dir", type=Path, nargs="+", required=True,
+                        help="Directory of the language's classifier output files (*.jsonl.zst); several for a "
+                             "corpus of several collections (e.g. clean and noisy), with --proportions in the "
+                             "same order")
+    parser.add_argument("--proportions", type=Path, nargs="+", required=True,
                         help="JSON output of label_proportions.py for the language (characters per file)")
     parser.add_argument("--mixture", type=Path, default=None,
                         help="JSON output of compute_mixture.py; weights documents by selection probability")
@@ -185,30 +192,42 @@ def main(argv: Sequence[str] | None = None) -> None:
     """
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = parse_args(argv)
-    proportions = json.loads(args.proportions.read_text(encoding="utf-8"))
-    file_characters = {name: info["characters"] for name, info in proportions["files"].items()}
-    on_disk = {path.name for path in args.input_dir.glob("*.jsonl.zst")}
-    if on_disk != set(file_characters):
-        raise ValueError(f"The files in {args.input_dir} differ from those in {args.proportions}: "
-                         f"only on disk {sorted(on_disk - set(file_characters))}, "
-                         f"only in proportions {sorted(set(file_characters) - on_disk)}")
+    if len(args.input_dir) != len(args.proportions):
+        raise ValueError(f"{len(args.input_dir)} --input_dir but {len(args.proportions)} --proportions")
+    if len(set(args.input_dir)) != len(args.input_dir):
+        raise ValueError("An --input_dir is given twice")
+    # (input directory, file name, characters of the file) of every file, in directory order,
+    # then in bucket, part order.
+    inputs: list[tuple[Path, str, int]] = []
+    for input_dir, proportions_path in zip(args.input_dir, args.proportions):
+        proportions = json.loads(proportions_path.read_text(encoding="utf-8"))
+        file_characters = {name: info["characters"] for name, info in proportions["files"].items()}
+        on_disk = {path.name for path in input_dir.glob("*.jsonl.zst")}
+        if on_disk != set(file_characters):
+            raise ValueError(f"The files in {input_dir} differ from those in {proportions_path}: "
+                             f"only on disk {sorted(on_disk - set(file_characters))}, "
+                             f"only in proportions {sorted(set(file_characters) - on_disk)}")
+        for name in sorted(file_characters,
+                           key=lambda n: [int(x) for x in n.removesuffix(".jsonl.zst").split("_")]):
+            inputs.append((input_dir, name, file_characters[name]))
     probabilities = load_probabilities(args.mixture) if args.mixture is not None else None
     tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
     LOGGER.info("Tokenizer %s, zstandard backend: %s", args.tokenizer, zstd_backend())
 
-    # Estimated [characters, tokens] of the corpus and of the expected selection, overall and
-    # per quality bucket (the file name's prefix).
+    # Estimated [characters, tokens] of the corpus and of the expected selection, overall, per
+    # quality bucket (the file name's prefix) and, with several input directories, per
+    # directory (named by its parent, e.g. hplt-4.0-noisy).
     corpus: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     selection: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
     # Sampled [characters, tokens] per (topic, format) pair, unscaled, for the by-pair estimates.
     pair_sample: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0.0])
     sampled = 0
     start = time.monotonic()
-    names = sorted(file_characters, key=lambda n: [int(x) for x in n.removesuffix(".jsonl.zst").split("_")])
-    for number, name in enumerate(names, start=1):
-        documents = read_head(args.input_dir / name, args.documents_per_file)
+    several = len(args.input_dir) > 1
+    for number, (input_dir, name, characters_of_file) in enumerate(inputs, start=1):
+        documents = read_head(input_dir / name, args.documents_per_file)
         if not documents:
-            raise ValueError(f"{args.input_dir / name} has no documents")
+            raise ValueError(f"{input_dir / name} has no documents")
         counts = []
         for i in range(0, len(documents), args.batch_size):
             batch = documents[i:i + args.batch_size]
@@ -216,11 +235,13 @@ def main(argv: Sequence[str] | None = None) -> None:
             # +1: the end-of-document token of preprocess_data.py --append-eod.
             counts.extend(len(x) + 1 for x in ids)
         sample_characters = sum(len(d["text"]) for d in documents)
-        scale = file_characters[name] / sample_characters
-        bucket = name.split("_")[0]
+        scale = characters_of_file / sample_characters
+        keys = ["all", f"bucket {name.split('_')[0]}"]
+        if several:
+            keys.append(f"input {input_dir.parent.name}")
         for doc, tokens in zip(documents, counts):
             characters = len(doc["text"])
-            for key in ("all", f"bucket {bucket}"):
+            for key in keys:
                 corpus[key][0] += scale * characters
                 corpus[key][1] += scale * tokens
             pair_sample[(doc["topic"], doc["format"])][0] += characters
@@ -228,25 +249,26 @@ def main(argv: Sequence[str] | None = None) -> None:
             if probabilities is not None:
                 pair = (doc["topic"], doc["format"])
                 if pair not in probabilities:
-                    raise ValueError(f"{name}: pair {pair} is not in {args.mixture}")
-                for key in ("all", f"bucket {bucket}"):
+                    raise ValueError(f"{input_dir / name}: pair {pair} is not in {args.mixture}")
+                for key in keys:
                     selection[key][0] += scale * probabilities[pair] * characters
                     selection[key][1] += scale * probabilities[pair] * tokens
         sampled += len(documents)
-        if number % 10 == 0 or number == len(names):
-            LOGGER.info("File %d/%d (%s), %d documents, %.0f s", number, len(names), name, sampled,
+        if number % 10 == 0 or number == len(inputs):
+            LOGGER.info("File %d/%d (%s), %d documents, %.0f s", number, len(inputs), input_dir / name, sampled,
                         time.monotonic() - start)
 
     def ratios(totals: dict[str, list[float]]) -> dict[str, float]:
         return {key: c / t for key, (c, t) in sorted(totals.items()) if t > 0}
 
     result: dict[str, Any] = {
-        "input_dir": str(args.input_dir),
-        "proportions": str(args.proportions),
+        # One directory as a string, as before; several as a list.
+        "input_dir": [str(d) for d in args.input_dir] if several else str(args.input_dir[0]),
+        "proportions": [str(p) for p in args.proportions] if several else str(args.proportions[0]),
         "mixture": str(args.mixture) if args.mixture is not None else None,
         "tokenizer": args.tokenizer,
         "documents_per_file": args.documents_per_file,
-        "files": len(names),
+        "files": len(inputs),
         "sampled_documents": sampled,
         "corpus_chars_per_token": ratios(corpus),
         "corpus_tokens_estimate": corpus["all"][1],

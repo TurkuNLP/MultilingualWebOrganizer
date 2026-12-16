@@ -19,19 +19,31 @@
 #   3. checks that the tokenized file has one document per selected document, and deletes
 #      the plain JSONL file.
 # The mixture comes from scripts/data_processing/compute_mixture.py:
-#   results/mixtures/hplt-4.0-clean/<language>/<mixture>.json
+#   results/mixtures/hplt-4.0-<corpus>/<language>/<mixture>.json
+#
+# Environment:
+#   HPLT_COLLECTION  the HPLT 4.0 collection whose classifier output is selected from: clean
+#                    (default), noisy or poor.
+#   MIXTURE_CORPUS   the corpus the mixture was computed over (default: the collection). A
+#                    mixture over several collections, e.g. clean-noisy (from
+#                    merge_label_proportions.py), is built once per collection, into a
+#                    subdirectory per collection, because the collections' file names repeat.
 #
 # How to run on LUMI (submit from this directory so relative log paths resolve):
 #   cd /scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer/hpc/lumi
 #   bash build_mixture_data.sh list <language> [mixture]     # array index -> file
 #   sbatch --array=0-155%30 build_mixture_data.sh <language> [mixture]
+#   # A clean-noisy mixture, one array per collection:
+#   HPLT_COLLECTION=clean MIXTURE_CORPUS=clean-noisy sbatch --array=0-5 build_mixture_data.sh eus_Latn both-2B-e6
+#   HPLT_COLLECTION=noisy MIXTURE_CORPUS=clean-noisy sbatch --array=0-7 build_mixture_data.sh eus_Latn both-2B-e6
 # mixture defaults to "both". %30 limits the plain JSONL files on disk at a time (a few GB
 # each). A task whose output is complete exits at once, so a failed or timed-out task can
 # be submitted again with the same command.
 #
 # Output (DATA_PATH for training is the megatron directory):
-#   data/megatron/oellm-v1-256k/hplt-4.0-clean-<mixture>/<language>/<bucket>_<part>_text_document.{bin,idx}
-#   data/megatron/oellm-v1-256k/hplt-4.0-clean-<mixture>/selection/<language>/<bucket>_<part>.{selection.json,labels.tsv}
+#   data/megatron/oellm-v1-256k/hplt-4.0-<corpus>-<mixture>/<language>[/<collection>]/<bucket>_<part>_text_document.{bin,idx}
+#   data/megatron/oellm-v1-256k/hplt-4.0-<corpus>-<mixture>/selection/<language>[/<collection>]/<bucket>_<part>.{selection.json,labels.tsv}
+# with /<collection> only when the corpus is not the collection itself.
 
 set -euo pipefail
 
@@ -51,12 +63,25 @@ fi
 language="${1:?usage: sbatch --array=... build_mixture_data.sh <language> [mixture] | bash build_mixture_data.sh list <language> [mixture]}"
 mixture_name="${2:-both}"
 
-prediction_dir="$base_dir/results/classifier_predictions/mmbert-1/hplt-4.0-clean/$language"
-mixture="$base_dir/results/mixtures/hplt-4.0-clean/$language/$mixture_name.json"
-output_root="$base_dir/data/megatron/oellm-v1-256k/hplt-4.0-clean-$mixture_name"
-megatron_dir="$output_root/$language"
-selection_dir="$output_root/selection/$language"
-work_dir="$output_root/work/$language"
+collection="${HPLT_COLLECTION:-clean}"
+[[ "$collection" =~ ^(clean|noisy|poor)$ ]] || { echo "Unknown HPLT collection '$collection' (HPLT_COLLECTION): use clean, noisy or poor" >&2; exit 1; }
+corpus="${MIXTURE_CORPUS:-$collection}"
+[[ "$corpus" =~ ^[a-z]+(-[a-z]+)*$ ]] || { echo "Malformed MIXTURE_CORPUS '$corpus': use e.g. clean or clean-noisy" >&2; exit 1; }
+[[ "-$corpus-" == *"-$collection-"* ]] || { echo "Collection $collection is not part of the mixture corpus $corpus" >&2; exit 1; }
+if [[ "$corpus" == "$collection" ]]; then
+    subdir="$language"
+else
+    subdir="$language/$collection"
+fi
+# For the commands printed below.
+submit_env="HPLT_COLLECTION=$collection MIXTURE_CORPUS=$corpus "
+
+prediction_dir="$base_dir/results/classifier_predictions/mmbert-1/hplt-4.0-$collection/$language"
+mixture="$base_dir/results/mixtures/hplt-4.0-$corpus/$language/$mixture_name.json"
+output_root="$base_dir/data/megatron/oellm-v1-256k/hplt-4.0-$corpus-$mixture_name"
+megatron_dir="$output_root/$subdir"
+selection_dir="$output_root/selection/$subdir"
+work_dir="$output_root/work/$subdir"
 
 # The classifier output files in bucket, part order; the array index is the line number.
 mapfile -t files < <(find "$prediction_dir" -maxdepth 1 -name '*_*.jsonl.zst' -printf '%f\n' | sort -t_ -k1,1n -k2,2n)
@@ -68,26 +93,26 @@ if [[ -n "$(find "$prediction_dir" -maxdepth 1 \( -name '*.partial' -o -name '*.
     echo "$prediction_dir has unfinished files (.partial or .lock)" >&2
     exit 1
 fi
+if [[ ! -f "$mixture" ]]; then
+    echo "No mixture $mixture; run compute_mixture.py first" >&2
+    exit 1
+fi
 
 if [[ "$mode" == list ]]; then
     for i in "${!files[@]}"; do
         echo "$i ${files[$i]}"
     done
-    echo "${#files[@]} files: sbatch --array=0-$(( ${#files[@]} - 1 ))%30 build_mixture_data.sh $language $mixture_name" >&2
+    echo "${#files[@]} files: ${submit_env}sbatch --array=0-$(( ${#files[@]} - 1 ))%30 build_mixture_data.sh $language $mixture_name" >&2
     exit 0
 fi
 
-task="${SLURM_ARRAY_TASK_ID:?submit as an array: sbatch --array=0-$(( ${#files[@]} - 1 ))%30 build_mixture_data.sh $language}"
+task="${SLURM_ARRAY_TASK_ID:?submit as an array: ${submit_env}sbatch --array=0-$(( ${#files[@]} - 1 ))%30 build_mixture_data.sh $language $mixture_name}"
 if (( task >= ${#files[@]} )); then
     echo "Array index $task is out of range for ${#files[@]} files" >&2
     exit 1
 fi
 file="${files[$task]}"
 name="${file%.jsonl.zst}"
-if [[ ! -f "$mixture" ]]; then
-    echo "No mixture $mixture; run compute_mixture.py first" >&2
-    exit 1
-fi
 
 jsonl="$work_dir/$name.jsonl"
 summary="$selection_dir/$name.selection.json"
@@ -97,6 +122,7 @@ idx="${prefix}_text_document.idx"
 mkdir -p "$megatron_dir" "$selection_dir" "$work_dir"
 
 echo "Job ${SLURM_ARRAY_JOB_ID}_${task} on $(hostname) at $(date)"
+echo "Collection: $collection (mixture corpus $corpus)"
 echo "Input:   $prediction_dir/$file"
 echo "Mixture: $mixture"
 echo "Output:  ${prefix}_text_document.{bin,idx}"

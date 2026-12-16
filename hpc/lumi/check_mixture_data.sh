@@ -13,14 +13,18 @@
 # Check the tokenized training data of a mixture (made by build_mixture_data.sh) against
 # the planned mixture: counts the tokens of every topic x format pair from the Megatron .idx
 # files and the selection's .labels.tsv files, and fails if the training split (99% of the
-# documents) holds fewer than 100B tokens. See scripts/data_analysis/check_mixture_data.py.
+# documents) holds fewer tokens than the mixture's train_tokens. See
+# scripts/data_analysis/check_mixture_data.py.
 #
 # How to run on LUMI (submit from this directory so relative log paths resolve):
 #   cd /scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer/hpc/lumi
 #   sbatch check_mixture_data.sh deu_Latn [mixture]
-# mixture defaults to "both".
+#   MIXTURE_CORPUS=clean-noisy sbatch check_mixture_data.sh eus_Latn both-2B-e6
+# mixture defaults to "both". MIXTURE_CORPUS is the corpus the mixture was computed over, as
+# in build_mixture_data.sh (default: HPLT_COLLECTION, default clean); a corpus of several
+# collections is checked over the data of all of them.
 #
-# Output: results/mixtures/hplt-4.0-clean/<language>/<mixture>.tokens.json; the planned and
+# Output: results/mixtures/hplt-4.0-<corpus>/<language>/<mixture>.tokens.json; the planned and
 # realized topic and format token shares are printed as tables in the job's .err log.
 # Single-threaded; it reads the labels files (~7 GB for German) once.
 
@@ -33,19 +37,36 @@ mixture_name="${2:-both}"
 
 source /scratch/project_462001516/users/tarkkaot/MultilingualWebOrganizer/hpc/lumi/classify_hplt_common.sh
 
-mixture="$base_dir/results/mixtures/hplt-4.0-$collection/$language/$mixture_name.json"
-data_root="$base_dir/data/megatron/oellm-v1-256k/hplt-4.0-$collection-$mixture_name"
+corpus="${MIXTURE_CORPUS:-$collection}"
+mixture="$base_dir/results/mixtures/hplt-4.0-$corpus/$language/$mixture_name.json"
+data_root="$base_dir/data/megatron/oellm-v1-256k/hplt-4.0-$corpus-$mixture_name"
+# The data directories, laid out as build_mixture_data.sh writes them: one per collection of
+# the corpus when it has several.
+IFS=- read -r -a corpus_collections <<< "$corpus"
+megatron_dirs=()
+selection_dirs=()
+for c in "${corpus_collections[@]}"; do
+    [[ "$c" =~ ^(clean|noisy|poor)$ ]] || { echo "Unknown collection '$c' in MIXTURE_CORPUS '$corpus'" >&2; exit 1; }
+    if (( ${#corpus_collections[@]} == 1 )); then
+        subdir="$language"
+    else
+        subdir="$language/$c"
+    fi
+    megatron_dirs+=("$data_root/$subdir")
+    selection_dirs+=("$data_root/selection/$subdir")
+done
+[[ -f "$mixture" ]] || { echo "No mixture $mixture" >&2; exit 1; }
 
 echo "Job ${SLURM_JOB_ID:-local} on $(hostname) at $(date)"
-echo "Language: $language; mixture: $mixture; data: $data_root/$language"
+echo "Language: $language; mixture: $mixture; data: ${megatron_dirs[*]}"
 
 load_container_modules
 
 srun singularity run -B /scratch/project_462001516 "$SIF" python \
     "$base_dir/scripts/data_analysis/check_mixture_data.py" \
     --mixture "$mixture" \
-    --megatron_dir "$data_root/$language" \
-    --selection_dir "$data_root/selection/$language" \
-    --output "$base_dir/results/mixtures/hplt-4.0-$collection/$language/$mixture_name.tokens.json"
+    --megatron_dir "${megatron_dirs[@]}" \
+    --selection_dir "${selection_dirs[@]}" \
+    --output "$base_dir/results/mixtures/hplt-4.0-$corpus/$language/$mixture_name.tokens.json"
 
 echo "Done at $(date)"
