@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from scipy.stats import binomtest
 
 # Training recipe shared by every run (LUMI `train-<size>-<run>.sh`): TRAIN_ITERS is TRAIN_TOKENS /
 # (SEQ_LENGTH * GLOBAL_BATCH_SIZE) rounded up, and the WSD cooldown covers the last
@@ -41,7 +40,10 @@ MODELS_DIR = Path("results/models/pretraining")
 # results/mixtures/<dataset>/<language>/<mix>.json and copied to the same path on Roihu.
 MIXTURES_DIR = Path("results/mixtures")
 
-SETTINGS = {"fewshot5": 5, "zeroshot": 0}   # output subdirectory -> expected shots
+# Output subdirectory -> expected shots. The suites of hpc/roihu/eval_pretrained_lm.sh: main
+# (fewshot5, zeroshot), extra (tasks added later) and noleak (copies of the 5-shot tasks that drew
+# few-shot examples from the split they evaluate, with the item left out of its own examples).
+SETTINGS = {"fewshot5": 5, "zeroshot": 0, "fewshot5_extra": 5, "zeroshot_extra": 0, "fewshot5_noleak": 5}
 
 # What each task family tests; display order of the families in cross-language tables.
 FAMILIES = {
@@ -50,8 +52,8 @@ FAMILIES = {
     "XNLI": "3-way natural language inference",
     "Belebele": "reading comprehension, answer given as a letter",
     "Global PIQA": "physical commonsense; only about 100 items",
-    "Global MMLU": "knowledge, answer given as a letter",
-    "INCLUDE": "regional knowledge from local exams, answer given as a letter",
+    "MMLU (cloze)": "knowledge, 57 subjects, scored on the answer text (Global MMLU; Okapi MMLU for Hungarian and Basque)",
+    "INCLUDE (cloze)": "regional knowledge from local exams, scored on the answer text",
     "MultiBLiMP": "grammatical vs ungrammatical sentence (minimal pairs)",
     "LAMBADA": "predicting the last word of a passage",
     "XStoryCloze": "choosing the right ending of a four-sentence story",
@@ -62,7 +64,7 @@ FAMILIES = {
 # patterns; they are not pre-registered hypotheses. Display order of the groups.
 TASK_GROUPS: dict[str, tuple[str, ...]] = {
     "Everyday commonsense": ("HellaSwag", "Global PIQA"),
-    "Science and knowledge": ("ARC-Challenge", "Global MMLU", "INCLUDE"),
+    "Science and knowledge": ("ARC-Challenge", "MMLU (cloze)", "INCLUDE (cloze)"),
     "Narrative text": ("LAMBADA", "XStoryCloze"),
     "Language understanding": ("XNLI", "Belebele"),
     "Grammar": ("MultiBLiMP",),
@@ -70,14 +72,16 @@ TASK_GROUPS: dict[str, tuple[str, ...]] = {
 
 # What the model scores to answer. Letter-answer tasks score only the answer letter and sit near
 # chance at these model sizes, so a group's mixed result can come from the format, not the content.
+# Where a benchmark was run both ways (MMLU, INCLUDE), only the cloze version is used (user decision,
+# 2026-12-18); the letter versions' results stay on disk but are not part of any analysis.
 ANSWER_FORMATS: dict[str, str] = {
     "HellaSwag": "answer text",
     "ARC-Challenge": "answer text",
     "XNLI": "answer text",
     "Belebele": "letter",
     "Global PIQA": "answer text",
-    "Global MMLU": "letter",
-    "INCLUDE": "letter",
+    "MMLU (cloze)": "answer text",
+    "INCLUDE (cloze)": "answer text",
     "MultiBLiMP": "sentence pair",
     "LAMBADA": "last word",
     "XStoryCloze": "answer text",
@@ -97,7 +101,7 @@ class Task:
         family: Cross-language task identity, a key of `FAMILIES` (GoldenSwag is "HellaSwag").
         label: Display name in the language's own notebook.
         name: lm-eval task or group name.
-        setting: Output subdirectory ("fewshot5" or "zeroshot").
+        setting: Output subdirectory, a key of `SETTINGS` (e.g. "fewshot5", "fewshot5_noleak").
         metric: Primary measure ("acc" or "acc_norm").
         source: Short description of the dataset version, shown in the task table.
         multiple_choice: False for LAMBADA, whose chance level is taken as 0.
@@ -226,48 +230,75 @@ def _okapi(iso2: str) -> tuple[Task, Task]:
 
 
 def _belebele_piqa(flores: str, piqa: str) -> tuple[Task, Task]:
-    """Belebele (FLORES code, e.g. deu_Latn) and Global PIQA parallel cloze (e.g. deu_latn)."""
+    """Belebele (FLORES code, e.g. deu_Latn) and Global PIQA parallel cloze (e.g. deu_latn).
+
+    Global PIQA is the `_noleak` copy: lm-eval's config draws the few-shot examples from the test
+    split without setting `fewshot_split`, so 10 of its items saw themselves among their examples
+    (scripts/model_evaluation/lm_eval_tasks/README.md).
+    """
     return (
         Task("Belebele", "Belebele", f"belebele_{flores}", "fewshot5", "acc", "letter answer"),
-        Task("Global PIQA", "Global PIQA", f"global_piqa_parallel_cloze_{piqa}", "fewshot5", "acc_norm",
+        Task("Global PIQA", "Global PIQA", f"global_piqa_parallel_cloze_{piqa}_noleak", "fewshot5_noleak", "acc_norm",
              "parallel, cloze"),
     )
 
 
-def _german_spanish(code: str, iso2: str, piqa: str) -> tuple[Task, ...]:
-    """The eight tasks shared by German and Spanish."""
+def _german_spanish(code: str, iso2: str, piqa: str, include: str) -> tuple[Task, ...]:
+    """The nine tasks shared by German and Spanish."""
     return (
         *_okapi(iso2),
         Task("XNLI", "XNLI", f"xnli_{iso2}", "fewshot5", "acc", "validation split"),
         *_belebele_piqa(f"{code}_Latn", piqa),
-        Task("Global MMLU", "Global MMLU", f"global_mmlu_full_{iso2}", "fewshot5", "acc", "full, 57 subjects"),
+        Task("MMLU (cloze)", "Global MMLU (cloze)", f"global_mmlu_full_{iso2}_cloze", "fewshot5_extra", "acc_norm",
+             "full, 57 subjects, cloze (4 items with an empty option left out)"),
+        _include(include),
         Task("MultiBLiMP", "MultiBLiMP", f"multiblimp_{code}", "zeroshot", "acc", "minimal pairs"),
         Task("LAMBADA", "LAMBADA", f"lambada_openai_mt_{iso2}", "zeroshot", "acc", "machine-translated",
              multiple_choice=False),
     )
 
 
+def _okapi_mmlu(iso2: str) -> Task:
+    """Okapi's machine-translated MMLU as cloze: the MMLU of languages without Global MMLU.
+
+    The letter version (`m_mmlu_{iso2}`) was also evaluated but is not used.
+    """
+    return Task("MMLU (cloze)", "Okapi MMLU (cloze)", f"m_mmlu_{iso2}_cloze", "fewshot5_extra", "acc_norm",
+                "Okapi, machine-translated, 57 subjects, cloze")
+
+
 def _include(language: str) -> Task:
-    """INCLUDE-44 base (letter answer, 5-shot drawn from the test split minus the item)."""
-    return Task("INCLUDE", "INCLUDE", f"include_base_44_{language}", "fewshot5", "acc", "INCLUDE-44, letter answer")
+    """INCLUDE-44 base as cloze (5-shot drawn from the test split, item left out).
+
+    The letter version (the `_noleak` copy of lm-eval's config, setting `fewshot5_noleak`) was also
+    evaluated but is not used.
+    """
+    return Task("INCLUDE (cloze)", "INCLUDE (cloze)", f"include_base_44_{language}_cloze", "fewshot5_extra",
+                "acc_norm", "INCLUDE-44, cloze")
 
 
 LANGUAGES: dict[str, Language] = {   # fixed order: also the colour order of the comparison notebook
-    "deu": Language("deu", "German", 100_000_000_000, _german_spanish("deu", "de", "deu_latn"),
+    "deu": Language("deu", "German", 100_000_000_000, _german_spanish("deu", "de", "deu_latn", "german"),
                     mixture="hplt-4.0-clean/deu_Latn/both"),
-    "spa": Language("spa", "Spanish", 100_000_000_000, _german_spanish("spa", "es", "spa_latn_spai"),
-                    mixture="hplt-4.0-clean/spa_Latn/both"),
+    "spa": Language("spa", "Spanish", 100_000_000_000, (
+        *_german_spanish("spa", "es", "spa_latn_spai", "spanish"),
+        Task("XStoryCloze", "XStoryCloze", "xstorycloze_es", "zeroshot_extra", "acc", "story endings"),
+    ), mixture="hplt-4.0-clean/spa_Latn/both"),
     "hun": Language("hun", "Hungarian", 100_000_000_000, (
         *_okapi("hu"),
         *_belebele_piqa("hun_Latn", "hun_latn"),
+        _okapi_mmlu("hu"),
         _include("hungarian"),
         Task("MultiBLiMP", "MultiBLiMP", "multiblimp_hun", "zeroshot", "acc", "minimal pairs"),
     ), mixture="hplt-4.0-clean/hun_Latn/both-100B-e6"),
     "fin": Language("fin", "Finnish", 50_000_000_000, (
-        Task("HellaSwag", "GoldenSwag", "group_goldenswag_multi_cf_fbv2", "fewshot5", "acc_norm",
+        # The `_noleak` copies of FIN-bench v2 (few-shot examples drawn from the evaluated split,
+        # with the item left out; see scripts/model_evaluation/lm_eval_tasks/README.md).
+        Task("HellaSwag", "GoldenSwag", "group_goldenswag_multi_cf_fbv2_noleak", "fewshot5_noleak", "acc_norm",
              "FIN-bench v2, human-translated, cloze, 5 prompts", prompt_variants=True),
-        Task("ARC-Challenge", "ARC-Challenge", "group_arc_challenge_fi_multi_cf_fbv2", "fewshot5", "acc_norm",
-             "FIN-bench v2, human-translated (2 versions), cloze, 5 prompts", prompt_variants=True, copies=2),
+        Task("ARC-Challenge", "ARC-Challenge", "group_arc_challenge_fi_multi_cf_fbv2_noleak", "fewshot5_noleak",
+             "acc_norm", "FIN-bench v2, human-translated (2 versions), cloze, 5 prompts", prompt_variants=True,
+             copies=2),
         *_belebele_piqa("fin_Latn", "fin_latn"),
         _include("finnish"),
         Task("MultiBLiMP", "MultiBLiMP", "multiblimp_fin", "zeroshot", "acc", "minimal pairs"),
@@ -278,6 +309,7 @@ LANGUAGES: dict[str, Language] = {   # fixed order: also the colour order of the
         *_okapi("eu"),
         Task("XNLI", "XNLI", "xnli_eu", "fewshot5", "acc", "HiTZ, test split"),
         *_belebele_piqa("eus_Latn", "eus_latn"),
+        _okapi_mmlu("eu"),
         _include("basque"),
         Task("MultiBLiMP", "MultiBLiMP", "multiblimp_eus", "zeroshot", "acc", "minimal pairs"),
         Task("XStoryCloze", "XStoryCloze", "xstorycloze_eu", "zeroshot", "acc", "story endings"),
@@ -609,6 +641,8 @@ def sign_test_p(d: np.ndarray) -> float:
 
     For 0/1 scores (d in {-1, 0, 1}) this is the exact McNemar test.
     """
+    # Imported here so that the module (e.g. build_item_cache) also loads where scipy is missing.
+    from scipy.stats import binomtest
     wins, losses = int((d > 0).sum()), int((d < 0).sum())
     return binomtest(wins, wins + losses, 0.5).pvalue if wins + losses else 1.0
 

@@ -1,0 +1,20 @@
+# Copied from scripts/model_evaluation/lm_eval_tasks/finbench_v2/arc_c/cf/_arc_challenge_fi_cf_fbv2_yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+dataset_path: TurkuNLP/finbenchv2-arc-c-fi-ht
+dataset_name: default
+output_type: multiple_choice
+test_split: test
+# Set so that lm-eval leaves the evaluated item out of its own few-shot examples.
+fewshot_split: test
+doc_to_target: "{{ choices.label.index(answerKey) }}"
+doc_to_choice: "{{ choices.text }}"
+should_decontaminate: true
+doc_to_decontamination_query: "Kysymys: {{question}}\nVastaus:"
+metric_list:
+  - metric: acc
+    aggregation: mean
+    higher_is_better: true
+  - metric: acc_norm
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

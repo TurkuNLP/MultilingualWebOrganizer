@@ -1,0 +1,11 @@
+# Copied from environments/roihu/lm-evaluation-harness/lm_eval/tasks/include/default/Hungarian/_include_base_44_hungarian.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+group: include_base_44_hungarian_noleak
+task:
+- include_base_44_hungarian_stem_noleak
+- include_base_44_hungarian_applied_science_noleak
+- include_base_44_hungarian_social_science_noleak
+aggregate_metric_list:
+- metric: acc
+  weight_by_size: true
+metadata:
+  version: 0.0

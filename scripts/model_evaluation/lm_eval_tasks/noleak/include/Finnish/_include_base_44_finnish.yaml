@@ -1,0 +1,13 @@
+# Copied from environments/roihu/lm-evaluation-harness/lm_eval/tasks/include/default/Finnish/_include_base_44_finnish.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+group: include_base_44_finnish_noleak
+task:
+- include_base_44_finnish_stem_noleak
+- include_base_44_finnish_arts_humanities_noleak
+- include_base_44_finnish_social_science_noleak
+- include_base_44_finnish_health_oriented_education_noleak
+- include_base_44_finnish_applied_science_noleak
+aggregate_metric_list:
+- metric: acc
+  weight_by_size: true
+metadata:
+  version: 0.0

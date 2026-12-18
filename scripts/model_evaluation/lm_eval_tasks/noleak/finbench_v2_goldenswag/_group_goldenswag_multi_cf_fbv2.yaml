@@ -1,0 +1,15 @@
+# Copied from scripts/model_evaluation/lm_eval_tasks/finbench_v2/goldenswag/cf/_group_goldenswag_multi_cf_fbv2.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+group: group_goldenswag_multi_cf_fbv2_noleak
+task:
+  - goldenswag_ht_fi_cf_fbv2_p0_noleak
+  - goldenswag_ht_fi_cf_fbv2_p1_noleak
+  - goldenswag_ht_fi_cf_fbv2_p2_noleak
+  - goldenswag_ht_fi_cf_fbv2_p3_noleak
+  - goldenswag_ht_fi_cf_fbv2_p4_noleak
+aggregate_metric_list:
+  - metric: acc
+    aggregation: mean
+    weight_by_size: true
+  - metric: acc_norm
+    aggregation: mean
+    weight_by_size: true

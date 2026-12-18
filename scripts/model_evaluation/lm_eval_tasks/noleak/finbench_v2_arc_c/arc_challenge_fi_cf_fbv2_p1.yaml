@@ -1,0 +1,4 @@
+# Copied from scripts/model_evaluation/lm_eval_tasks/finbench_v2/arc_c/cf/arc_challenge_fi_cf_fbv2_p1.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+task: arc_challenge_fi_cf_fbv2_p1_noleak
+doc_to_text: "Mikä on oikea vastaus seuraavaan kysymykseen?\n\n{{ question }}\nVastaus:"
+include: _arc_challenge_fi_cf_fbv2_noleak_yaml

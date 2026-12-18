@@ -1,0 +1,5 @@
+# Copied from environments/roihu/lm-evaluation-harness/lm_eval/tasks/include/default/Finnish/include_base_44_finnish_applied_science.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+include: _finnish_template_noleak_yaml
+description: The following is multiple-choice question about Applied Science.
+process_docs: !function 'utils.process_applied_science'
+task: include_base_44_finnish_applied_science_noleak

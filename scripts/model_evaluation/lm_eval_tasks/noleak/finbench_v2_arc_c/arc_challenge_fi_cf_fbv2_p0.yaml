@@ -1,0 +1,4 @@
+# Copied from scripts/model_evaluation/lm_eval_tasks/finbench_v2/arc_c/cf/arc_challenge_fi_cf_fbv2_p0.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+task: arc_challenge_fi_cf_fbv2_p0_noleak
+doc_to_text: "Vastaus kysymykseen {{ question }}, on:"
+include: _arc_challenge_fi_cf_fbv2_noleak_yaml

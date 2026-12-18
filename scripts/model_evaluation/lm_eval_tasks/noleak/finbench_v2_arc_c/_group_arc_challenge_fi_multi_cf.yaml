@@ -1,0 +1,15 @@
+# Copied from scripts/model_evaluation/lm_eval_tasks/finbench_v2/arc_c/cf/_group_arc_challenge_fi_multi_cf.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+group: group_arc_challenge_fi_multi_cf_fbv2_noleak
+task:
+  - arc_challenge_fi_cf_fbv2_p0_noleak
+  - arc_challenge_fi_cf_fbv2_p1_noleak
+  - arc_challenge_fi_cf_fbv2_p2_noleak
+  - arc_challenge_fi_cf_fbv2_p3_noleak
+  - arc_challenge_fi_cf_fbv2_p4_noleak
+aggregate_metric_list:
+  - metric: acc
+    aggregation: mean
+    weight_by_size: true
+  - metric: acc_norm
+    aggregation: mean
+    weight_by_size: true

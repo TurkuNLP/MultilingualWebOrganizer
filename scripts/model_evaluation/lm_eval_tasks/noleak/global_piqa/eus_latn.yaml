@@ -1,0 +1,4 @@
+# Copied from environments/roihu/lm-evaluation-harness/lm_eval/tasks/global_piqa/parallel_cloze/eus_latn.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+dataset_name: eus_latn
+include: _template_noleak_yaml
+task: global_piqa_parallel_cloze_eus_latn_noleak

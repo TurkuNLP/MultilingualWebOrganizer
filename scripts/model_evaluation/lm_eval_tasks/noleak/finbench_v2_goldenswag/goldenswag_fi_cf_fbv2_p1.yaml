@@ -1,0 +1,4 @@
+# Copied from scripts/model_evaluation/lm_eval_tasks/finbench_v2/goldenswag/cf/goldenswag_fi_cf_fbv2_p1.yaml by scripts/model_evaluation/generate_noleak_tasks.py; do not edit.
+task: goldenswag_ht_fi_cf_fbv2_p1_noleak
+doc_to_text: "Aloitus: {{ query }} Lopetus:"
+include: _goldenswag_fi_cf_noleak_yaml
