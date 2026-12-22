@@ -4,20 +4,23 @@ Code for training multilingual versions of the [WebOrganizer](https://github.com
 
 The code runs on the CSC supercomputers Roihu and LUMI, through SLURM.
 
-## Status (23 November 2026)
+## Status (22 December 2026)
 
-**Now: labelling HPLT 4.0 with the trained classifiers.** The two URL models (`mmbert-topic-1`, `mmbert-format-1`) label every document of HPLT 4.0's clean collection in German, Spanish, Finnish and Hungarian, on LUMI (`classify_hplt.py`; see [Labelling corpora with the classifiers](#labelling-corpora-with-the-classifiers)). Results: `results/classifier_predictions/mmbert-1/hplt-4.0-clean/<language>/`.
+The classifiers are trained and compared, five languages of HPLT 4.0 are labelled with them, and the first pretraining experiments with WebOrganizer's data mixture are run and analysed. The paper is being written. Roihu is down from 23 December 2026 for about a week.
 
-- **German is complete:** 156 files, about 1.05 billion documents.
-- **Spanish** has 159 of 160 files, **Finnish** 7 of 10 and **Hungarian** 9 of 15. The unfinished files are resubmitted on small-g and continue from their partial output.
-- **Speed:** about 70,000 tokens per second per MI250X GCD for both models together. Documents in HPLT quality buckets 9 and 10 are 2–4 times longer (2,100–3,800 tokens) than in buckets 5–8 (550–1,100), so those files take longest. LUMI GPU jobs currently wait 2–4 days in the queue: set time limits per file from these rates, with margin, so that no job has to be resubmitted.
-- **Size:** about 1.3 KB per document compressed, roughly 2.9 TB for the four languages.
+**Pretraining with WebOrganizer's mixture (done and analysed):**
 
-**Next:**
-
-- **Label proportions of German** (`sbatch label_proportions.sh deu_Latn`): the top-label shares of topics, formats and topic × format pairs, by documents and by characters, in two variants: all labels, and *Bad example* dropped with *Other* fixed at its natural share.
-- **Monolingual pretraining with WebOrganizer's optimised mixture** (Wettig et al., 2025, Table 9, column *Both*, i.e. tuned for MMLU and HellaSwag), applied as a topic × format mixture: the product of the topic and format mixtures, each pair capped at the data it has, the rest scaled up (the paper's Section 4.2). Training uses `hpc/lumi/train-0.4B-ne.sh` (0.4B parameters, 100B tokens); base models on the natural distribution are already trained. German and Spanish come first. Estimates from the random samples: each label's target is reachable within about one epoch, but capping the rare pairs leaves *Science & Tech.* at 12–15 % instead of 25 %. Finnish and Hungarian are too small for the mixture at 100B tokens: *Science & Tech.* alone would need 11–19 epochs.
-- **Human check of the URL effect:** Qwen3.8-27B labelled with the URL in its prompt, so part of the URL models' better agreement with it may be agreement on URL-driven decisions. The human annotations (`data/human_evaluation/`) can test this.
+- **Setup:** each language gets a model trained on WebOrganizer's optimised mixture (Wettig et al., 2025, Table 9, column *Both*, tuned in English for MMLU and HellaSwag; `configs/mixtures/weborganizer_both.json`), selected from HPLT 4.0 with our classifiers, and a baseline trained on the natural distribution of the same corpus. `compute_mixture.py` turns the label proportions into a weight per topic × format pair (the product of WebOrganizer's topic and format weights), drops *Bad example*, keeps *Other* at its natural share and caps repeats with `--max_epochs`. `select_mixture_documents.py` (`hpc/lumi/build_mixture_data.sh`) then selects the documents. Both models of a language are evaluated with lm-eval at every checkpoint on Roihu (`hpc/roihu/eval_pretrained_lm.sh`) and compared question by question.
+- **Runs:** German, Spanish and Hungarian with 0.4B parameters (0.7B with embeddings) and 100B tokens of the clean collection, Finnish with 0.4B and 50B tokens, Basque with 0.1B (0.2B with embeddings) and 2B tokens of clean and noisy. Only the German and Spanish mixes are free of repeats; about half the text of the Hungarian, Finnish and Basque mixes is repeated (at most 6 times).
+- **Results**, as the gain of the mix over the baseline averaged over all checkpoints:
+  - HellaSwag gains 1.8–3.0 points (GoldenSwag for Finnish) and ARC 1.4–2.9 points in all four 0.4B languages.
+  - MMLU, scored on the answer text, gains slightly in German, Spanish and Hungarian, and INCLUDE (regional knowledge) loses nowhere.
+  - The costs are small: MultiBLiMP (grammar) 0.4–0.5 points at 100B tokens only, and LAMBADA in German and Spanish.
+  - Averaged over the five task families scored in every language (HellaSwag, ARC, Global PIQA, INCLUDE, MultiBLiMP), the mix gains 1.6, 2.6, 1.6 and 2.2 points in German, Spanish, Hungarian and Finnish (each p < 0.01).
+  - Basque shows no such gains (+0.5, p = 0.33), and on XNLI its baseline is better.
+  - The pre-specified subject contrasts (STEM against humanities and social sciences within MMLU, and INCLUDE against MMLU) are not significant. The STEM contrast can't show much, because the baselines are at chance on STEM. There is no sign of a cost in regional knowledge.
+- **Scoring choices:** MMLU and INCLUDE are scored on the answer text (cloze), and their letter-answer versions are left out. Belebele, the only letter-answer task left, mostly measures which answer letter a model prefers at this scale, so it is left out of the averages.
+- **Notebooks:** `pretraining_evals_<language>.ipynb` (one per language) and `pretraining_evals_comparison.ipynb`, plus `letter_preference_check.ipynb` and `subject_level_effects.ipynb`. The LaTeX tables are written by `scripts/model_evaluation/render_significance_tables.py` and `render_cross_language_table.py`.
 
 **Done:**
 
@@ -27,7 +30,17 @@ The code runs on the CSC supercomputers Roihu and LUMI, through SLURM.
   - Agreement with Qwen3.8-27B's top label is 88.7 % (topic) and 88.9 % (format) with the URL, against 86.1 % and 85.7 % without. The URL model is clearly better in 125 of the 128 languages for each task and worse in none; it gains most on poor-quality pages.
   - On WebOrganizer's measure (documents whose labeller's top label is above 75 %, the 24 shared labels), the URL models are above WebOrganizer's reported English classifiers: label average 94.7 % vs 93.5 % (topic) and 96.5 % vs 91.8 % (format). The setups differ (labeller, languages, data), so this is not like-for-like.
   - The models were still improving at the end of the epoch.
-- **First classifiers (October 2026),** on `hplt-v1` (5,000 documents for each of 36 European languages): test accuracy 0.860 (topic) and 0.847 (format).
+- **Release copies of the classifiers:** `results/models/release/HPLT-WebOrganizer-{topic,format}[-nourl]` (`scripts/model_training/make_release_models.py`). Only `config.json` differs from the training checkpoint, where *Bad example* is renamed *Incoherent*; the weights and tokenizer files are links to checkpoint-428174.
+- **Comparisons with other classifiers:**
+  - WebOrganizer's English classifiers (`weborganizer_comparison.ipynb`): their Table 7 is reproduced, and each pair of classifiers is scored against both labellers.
+  - Horizon Labs' multilingual model (`horizon_comparison.ipynb`): on labels from labellers that neither was trained on (Llama-3.1-405B in English, gemma-4-31B-it in 128 languages), ours are clearly better on topic and modestly better on format.
+- **HPLT 4.0 labelled with the classifiers** (LUMI, `classify_hplt.py`): the clean collection of German, Spanish, Finnish and Hungarian, and the clean and noisy collections of Basque. These labels are the input of the mixtures.
+- ***Other* and *Bad example* pages:**
+  - Which languages have the most of them, and what the pages contain: `other_bad_example_documents.ipynb`.
+  - What they are in 12 languages: `other_bad_clusters.ipynb`. Qwen3.8-27B describes each page in English (`describe_documents.py`, prompt version 2), and the descriptions are embedded (`embed_descriptions.py`) and clustered.
+  - About two-thirds of the *Bad example* pages have too little text to label. In the clean collection, though, about 90 % of them are incoherent text or spam.
+- ***Bad example* is shown as *Incoherent*** in the released models, the cards, the paper's tables and figures and the dataset export (`scripts/data_analysis/label_display.py`). Prompts, stored labels, datasets and mixture reports keep *Bad example*, so the name stays the one the labeller saw.
+- **Dataset export** (`scripts/data_processing/export_dataset_release.py`, `hpc/roihu/export_dataset_release.sh`): one Parquet file per language and split in `results/datasets/release/HPLT-WebOrganizer-data` (128 languages, 8.9 GB). Test and validation documents that near-duplicate training documents are left out (1,696 and 340, listed in `removed_duplicates.tsv`).
 
 ## How it works
 
@@ -43,7 +56,7 @@ The code runs on the CSC supercomputers Roihu and LUMI, through SLURM.
 The label definitions are in `scripts/data_processing/topics.yaml` and `formats.yaml`, and the worked examples in `topic_examples.yaml` and `format_examples.yaml`. Each set has WebOrganizer's 24 labels plus two fallbacks:
 
 - **Other:** the page is clearly outside all other labels.
-- **Bad example:** the content is unintelligible or too short to label.
+- **Bad example:** the content is unintelligible or too short to label. The released models, the cards and the paper show it as *Incoherent*.
 
 ### Prompt order
 
@@ -51,18 +64,18 @@ To keep the model from favouring answer positions, the label and example order c
 
 ## Repository layout
 
-| Path | Contents |
-|---|---|
-| `scripts/data_processing/` | Sampling, labelling (`generate_label_distributions.py`, plus `generate_label_clef.py` for Clef and `generate_openai_labels.py` for OpenAI models), prompts, labels, the human-evaluation sample, labelling corpora with the trained classifiers (`classify_hplt.py`), and shared code (`labeling_common.py`, `distribution_records.py`). `generate_multilabel.py` is the earlier hard-label pipeline |
-| `scripts/model_training/` | Dataset creation, classifier fine-tuning, hyperparameter search, token counts |
-| `scripts/model_evaluation/` | Predictions of WebOrganizer's original classifiers on our datasets (`predict_weborganizer.py`) |
-| `scripts/data_analysis/` | Evaluation: consistency across languages, agreement with WebOrganizer, shared metrics (`distribution_metrics.py`), duplicates, label proportions of labelled corpora (`label_proportions.py`) |
-| `hpc/roihu/`, `hpc/lumi/` | SLURM launch scripts; each documents its usage in its header. `hpc/lumi/train-0.4B-ne.sh` pretrains a 0.4B-parameter model with Megatron-LM (billed to `project_465002530`) |
-| `configs/` | YAML configs per system: `distribution/` (labelling; `lumi/distribution/generate_hplt.yaml` for the HPLT samples), `classifier/` (search space), `multilabel/` (the earlier hard-label pipeline) |
-| `environments/lumi/` | `vllm.sif`, a link to the LUMI AI Factory container the LUMI scripts run in |
-| `notebooks/` | Analyses, saved with their outputs |
-| `docs/` | Reports and annotation guidelines |
-| `data/`, `results/`, `logs/` | Inputs, outputs and job logs (not version-controlled). Language lists: `data/oellm_languages.txt` (the 38 OpenEuroLLM languages), `data/hplt_languages.txt` (all 187 HPLT 4.0 languages) and `data/qwen_label_languages.txt` (the 128 labelled languages, with their codes) |
+| Path                         | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scripts/data_processing/`   | Sampling, labelling (`generate_label_distributions.py`, plus `generate_label_clef.py` for Clef and `generate_openai_labels.py` for OpenAI models), prompts, labels, the human-evaluation sample, labelling corpora with the trained classifiers (`classify_hplt.py`), the pretraining mixtures (`compute_mixture.py`, `select_mixture_documents.py`), descriptions of *Other* and *Bad example* pages (`describe_documents.py`, `embed_descriptions.py`), the dataset export (`export_dataset_release.py`), and shared code (`labeling_common.py`, `distribution_records.py`). `generate_multilabel.py` is the earlier hard-label pipeline |
+| `scripts/model_training/`    | Dataset creation, classifier fine-tuning, hyperparameter search, token counts, release copies of the classifiers (`make_release_models.py`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `scripts/model_evaluation/`  | Predictions of WebOrganizer's and Horizon Labs' classifiers on our datasets (`predict_weborganizer.py`, `predict_horizon.py`). For the pretraining evaluations: lm-eval task configs (`lm_eval_tasks/`: FIN-bench v2, plus cloze and no-leak copies written by `generate_cloze_tasks.py` and `generate_noleak_tasks.py`), a check for few-shot examples that repeat the question (`check_fewshot_self_leaks.py`), item caches (`build_eval_item_caches.py`) and LaTeX tables (`render_significance_tables.py`, `render_cross_language_table.py`)                                                                                           |
+| `scripts/data_analysis/`     | Evaluation: consistency across languages, agreement with WebOrganizer, shared metrics (`distribution_metrics.py`), duplicates, label proportions of labelled corpora (`label_proportions.py`), display names of labels (`label_display.py`), LaTeX tables of the labels and mixtures (`render_label_tables.py`, `render_mix_tables.py`)                                                                                                                                                                                                                                                                                                    |
+| `hpc/roihu/`, `hpc/lumi/`    | SLURM launch scripts; each documents its usage in its header. `hpc/lumi/train-0.4B-base.sh` pretrains a 0.4B-parameter model with Megatron-LM (billed to `project_465002530`); `hpc/roihu/eval_pretrained_lm.sh` evaluates the pretrained models with lm-eval                                                                                                                                                                                                                                                                                                                                                                              |
+| `configs/`                   | YAML configs per system: `distribution/` (labelling; `lumi/distribution/generate_hplt.yaml` for the HPLT samples), `classifier/` (search space), `multilabel/` (the earlier hard-label pipeline). `mixtures/weborganizer_both.json` holds WebOrganizer's mixture                                                                                                                                                                                                                                                                                                                                                                           |
+| `environments/lumi/`         | `vllm.sif`, a link to the LUMI AI Factory container the LUMI scripts run in                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `notebooks/`                 | Analyses, saved with their outputs. `pretraining_evals.py` is the shared code of the pretraining-evaluation notebooks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `docs/`                      | Reports, annotation guidelines, draft Hugging Face cards (`docs/HuggingFace/`) and LaTeX for the paper (`docs/paper/`); not version-controlled                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `data/`, `results/`, `logs/` | Inputs, outputs and job logs (not version-controlled). Language lists: `data/oellm_languages.txt` (the 38 OpenEuroLLM languages), `data/hplt_languages.txt` (all 187 HPLT 4.0 languages) and `data/qwen_label_languages.txt` (the 128 labelled languages, with their codes)                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Running on Roihu
 
@@ -169,40 +182,51 @@ sbatch label_proportions.sh deu_Latn
 
 Each labelling run writes one JSONL line per document. The files are under `results/distribution/<model>-annotations/<label type>/<language>-parallel.jsonl`, or `<model>-hplt-annotations/<label type>/<language>.jsonl` for HPLT (on LUMI, `<model>-hplt-annotations/<data_quality>/<label type>/<language>.jsonl`).
 
-| Field | Meaning |
-|---|---|
-| `id`, `text` | Document ID and the original, untruncated text |
-| `url` | The URL shown to the model, or `null` if the document had none. It is read from the input's `url` field, or from `u` in HPLT records |
-| `label`, `label_prob` | Most probable label (short name) and its probability |
-| `label_probs`, `label_logprobs` | Probability and log-probability of every label, in label-file order |
-| `label_order`, `example_order`, `prompt_order` | How labels and examples were ordered in the prompt |
+| Field                                          | Meaning                                                                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`, `text`                                   | Document ID and the original, untruncated text                                                                                       |
+| `url`                                          | The URL shown to the model, or `null` if the document had none. It is read from the input's `url` field, or from `u` in HPLT records |
+| `label`, `label_prob`                          | Most probable label (short name) and its probability                                                                                 |
+| `label_probs`, `label_logprobs`                | Probability and log-probability of every label, in label-file order                                                                  |
+| `label_order`, `example_order`, `prompt_order` | How labels and examples were ordered in the prompt                                                                                   |
 
 Records are validated on writing; a run stops with an error instead of saving malformed results.
 
 The classifier labels of HPLT (`classify_hplt.py`) are in `results/classifier_predictions/mmbert-1/hplt-4.0-<collection>/<language>/<bucket>_<part>.jsonl.zst`, one line per input document in input order. `metadata.json` in the collection directory records the models, the settings and the label order.
 
-| Field | Meaning |
-|---|---|
-| `id`, `url`, `text` | HPLT's `id`, `u` and `text`, unchanged (the URL not percent-decoded, the text not truncated); HPLT's other fields are left out |
-| `topic`, `format` | Most probable label of each classifier |
-| `topic_probs`, `format_probs` | The full probability distribution of each classifier, rounded to 4 decimals, in the label order of `metadata.json` |
+| Field                         | Meaning                                                                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `id`, `url`, `text`           | HPLT's `id`, `u` and `text`, unchanged (the URL not percent-decoded, the text not truncated); HPLT's other fields are left out |
+| `topic`, `format`             | Most probable label of each classifier                                                                                         |
+| `topic_probs`, `format_probs` | The full probability distribution of each classifier, rounded to 4 decimals, in the label order of `metadata.json`             |
 
 ## Analyses
 
-| Notebook | Question |
-|---|---|
-| `model_selection.ipynb` | Which open model should label the data? Consensus, calibration, consistency across languages, position bias, cost |
-| `annotator_agreement.ipynb` | Agreement with the human annotator and the OpenAI models (κ, F1, bootstrap intervals); Clef against Qwen3.8-27B |
-| `prompt_effect.ipynb` | Does our prompt change the labels compared with WebOrganizer's prompt? |
-| `weborganizer_vs_propella.ipynb` | How do WebOrganizer's labels relate to the propella-1 annotations of the same documents? |
-| `hplt_label_distributions.ipynb` | How do the label distributions differ between HPLT's clean, noisy and poor collections, and which languages stand out, and why? |
-| `other_bad_example_documents.ipynb` | Which languages have the most *Other* and *Bad example* documents in a collection (by default clean), and what do those documents contain? Shares per language, profiles and checks of the leading groups, sample pages, and browsing any language |
-| `classifier_final.ipynb` | How good are the four final classifiers on the test split: overall, by source, language and label, the URL effect, calibration, against WebOrganizer, and the effect of duplicates of training documents |
-| `classifier_half_epoch.ipynb` | The same analysis at half an epoch, on the validation split |
-| `hp_search_results.ipynb` | Which hyperparameters work best? Ranks and plots the classifier searches |
-| `model_comparison.ipynb` | Superseded by `model_selection.ipynb` |
+| Notebook                                 | Question                                                                                                                                                                                                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model_selection.ipynb`                  | Which open model should label the data? Consensus, calibration, consistency across languages, position bias, cost                                                                                                                                                |
+| `annotator_agreement.ipynb`              | Agreement with the human annotator and the OpenAI models (κ, F1, bootstrap intervals); Clef against Qwen3.8-27B                                                                                                                                                  |
+| `prompt_effect.ipynb`                    | Does our prompt change the labels compared with WebOrganizer's prompt?                                                                                                                                                                                           |
+| `weborganizer_vs_propella.ipynb`         | How do WebOrganizer's labels relate to the propella-1 annotations of the same documents?                                                                                                                                                                         |
+| `hplt_label_distributions.ipynb`         | How do the label distributions differ between HPLT's clean, noisy and poor collections, and which languages stand out, and why?                                                                                                                                  |
+| `clean_language_label_differences.ipynb` | How do the label distributions of the clean collection differ between languages and from English? What do *Other* and *Bad example* reveal, are the most distinct languages skewed towards a few websites, and is the labeller more confident in some languages? |
+| `other_bad_example_documents.ipynb`      | Which languages have the most *Other* and *Bad example* documents in a collection (by default clean), and what do those documents contain? Shares per language, profiles and checks of the leading groups, sample pages, and browsing any language               |
+| `other_bad_clusters.ipynb`               | What are the *Other* and *Bad example* pages of 12 languages? Clusters of Qwen3.8-27B's English descriptions of the pages                                                                                                                                        |
+| `classifier_final.ipynb`                 | How good are the four final classifiers on the test split: overall, by source, language and label, the URL effect, calibration, against WebOrganizer, and the effect of duplicates of training documents                                                         |
+| `classifier_half_epoch.ipynb`            | The same analysis at half an epoch, on the validation split                                                                                                                                                                                                      |
+| `hp_search_results.ipynb`                | Which hyperparameters work best? Ranks and plots the classifier searches                                                                                                                                                                                         |
+| `weborganizer_comparison.ipynb`          | Our classifiers against WebOrganizer's, each scored against both labellers (Qwen3.8-27B and Llama-3.1-405B); reproduces WebOrganizer's Table 7                                                                                                                   |
+| `horizon_comparison.ipynb`               | Our classifiers against Horizon Labs' multilingual WebOrganizer, scored against our labels, their teacher's labels and labels from labellers neither was trained on                                                                                              |
+| `weborganizer_english_proportions.ipynb` | Are the label proportions of our English data like those WebOrganizer reports for its corpus? If not, is the difference in the labeller or in the pages?                                                                                                         |
+| `pretraining_evals_<language>.ipynb`     | One per language (German, Spanish, Hungarian, Finnish, Basque): does the model trained on WebOrganizer's mixture beat the baseline, task by task, at the final checkpoint and over training?                                                                     |
+| `pretraining_evals_comparison.ipynb`     | The same across the five languages, in relative measures: task groups, the label shares of the mixtures, and the paper's figure of the evaluation curves                                                                                                         |
+| `letter_preference_check.ipynb`          | Do the models know anything in the letter-answer task (Belebele) beyond a preferred answer letter?                                                                                                                                                               |
+| `subject_level_effects.ipynb`            | Does the mixture gain more on STEM than on the humanities and social sciences, or more on MMLU than on regional knowledge (INCLUDE)? Two contrasts fixed before the results existed                                                                              |
+| `model_comparison.ipynb`                 | Superseded by `model_selection.ipynb`                                                                                                                                                                                                                            |
 
 ## Documentation
+
+These files are in `docs/`, which is not version-controlled.
 
 - `docs/label_distribution_pipeline.md`: how the label distributions are produced, and how the pipeline differs from WebOrganizer's.
 - `docs/labelling_model_recommendation.md`: the evidence for choosing Qwen3.8-27B.
