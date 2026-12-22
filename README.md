@@ -196,7 +196,7 @@ The classifier labels of HPLT (`classify_hplt.py`) are in `results/classifier_pr
 | `prompt_effect.ipynb` | Does our prompt change the labels compared with WebOrganizer's prompt? |
 | `weborganizer_vs_propella.ipynb` | How do WebOrganizer's labels relate to the propella-1 annotations of the same documents? |
 | `hplt_label_distributions.ipynb` | How do the label distributions differ between HPLT's clean, noisy and poor collections, and which languages stand out, and why? |
-| `inspect_top_label_documents.ipynb` | What do the *Other* and *Bad example* documents look like? A random sample per language for reading by hand |
+| `other_bad_example_documents.ipynb` | Which languages have the most *Other* and *Bad example* documents in a collection (by default clean), and what do those documents contain? Shares per language, profiles and checks of the leading groups, sample pages, and browsing any language |
 | `classifier_final.ipynb` | How good are the four final classifiers on the test split: overall, by source, language and label, the URL effect, calibration, against WebOrganizer, and the effect of duplicates of training documents |
 | `classifier_half_epoch.ipynb` | The same analysis at half an epoch, on the validation split |
 | `hp_search_results.ipynb` | Which hyperparameters work best? Ranks and plots the classifier searches |
