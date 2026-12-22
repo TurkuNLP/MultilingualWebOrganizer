@@ -8,10 +8,21 @@ English with a JSON object (vLLM structured outputs):
 
 - ``description``: two or three sentences on what the page is and what it contains;
 - ``evidence``: one or two passages copied from the page, each with an English translation;
-- ``genre``: the kind of page, by form or purpose;
-- ``topic``: what the page is about;
-- ``problems``: what would make the page poor training material, or "none";
+- ``format``: what kind of page it is, by form and purpose (what the format label describes);
+- ``topic``: what the page is about (what the topic label describes);
+- ``problems``: what in the page itself makes it impossible to give it a proper topic or format
+  label, and which of the two it affects, or "none";
 - ``main_language``: the main language of the text.
+
+The model is not shown the topic and format categories, so ``problems`` covers only obstacles in
+the page (too little text, nonsensical or placeholder text, only boilerplate, unrelated pieces).
+A page that is clear but fits no category gets "none", which separates such pages from unusable
+ones.
+
+Prompt version 2 (2026-12-21). Version 1 asked for ``genre`` instead of ``format`` and for
+``problems`` that would make the page poor training material; its outputs are in
+``results/other_bad_descriptions/Qwen3.8-27B``. The two versions are not comparable field by
+field, so version 2 writes to ``results/other_bad_descriptions_v2``.
 
 There is no translation step: the model describes the page from the source text. Each quoted
 passage is checked against the text the model saw (``found`` in the output), so descriptions of
@@ -35,7 +46,7 @@ more than ``--max-failed-share`` of the pages so far have failed (checked from 5
 Example:
     python scripts/data_processing/describe_documents.py \\
         --input-jsonl results/statistics/other_bad_examples/thai.jsonl \\
-        --output results/other_bad_descriptions/Qwen3.8-27B/thai.jsonl
+        --output results/other_bad_descriptions_v2/Qwen3.8-27B/thai.jsonl
 """
 
 from __future__ import annotations
@@ -88,9 +99,11 @@ MAX_ATTEMPTS = 4
 MIN_PAGES_FOR_FAILED_SHARE = 500
 
 PROMPT_TEMPLATE = """\
-You are helping researchers understand web pages collected for training language models. The \
-pages come from many languages, and the researchers cannot read most of them. Describe the web \
-page below in English, so that someone who cannot read {language} understands what it is.
+You are helping researchers who label web pages by topic and format. Each page gets one topic \
+label (what the page is about) and one format label (what kind of page it is, by its form and \
+purpose). The pages come from many languages, and the researchers cannot read most of them. \
+Describe the web page below in English, so that someone who cannot read {language} understands \
+what it is.
 
 Answer with a JSON object with these fields:
 - "description": two or three sentences in English saying what the page is, who it seems to be \
@@ -98,13 +111,16 @@ for, and what it contains.
 - "evidence": one or two short passages copied exactly from the page content (at most 20 words \
 each) that show what the page is, each with an English translation. Copy each passage character \
 for character, without correcting spelling or punctuation.
-- "genre": the kind of page, as a short noun phrase of at most eight words. Describe its form or \
-purpose, not its subject.
+- "format": the format of the page, as a short noun phrase of at most eight words. Describe what \
+kind of page it is by its form and purpose, not its subject.
 - "topic": the subject of the page, as a short noun phrase of at most eight words.
-- "problems": one short sentence on anything that would make the page poor material for \
-training a language model, for example spam or advertising, machine-generated or scrambled \
-text, menus and boilerplate, placeholder text, text in several languages, or too little text. \
-Write "none" if there is nothing of this kind.
+- "problems": if it is not possible to give a proper topic or format label, \
+write a one short sentence on anything in the page itself that makes it impossible to give \
+the page a proper topic label or format label, saying whether it affects the topic, the format or \
+both. For example: too little text, nonsensical text (such as scrambled words or word salad), \
+placeholder text, nothing but menus, links or other boilerplate, or several unrelated pieces of \
+text. The lists of categories are not shown here, so don't judge whether a fitting category \
+exists. Write "none" if both the topic and the format of the page are clear.
 - "main_language": the main language of the page content, named in English, or "none" if the \
 page has no running text.
 
@@ -134,7 +150,7 @@ class PageDescription(BaseModel):
 
     description: str = Field(min_length=1)
     evidence: list[Evidence] = Field(min_length=1, max_length=2)
-    genre: str = Field(min_length=1)
+    format: str = Field(min_length=1)
     topic: str = Field(min_length=1)
     problems: str = Field(min_length=1)
     main_language: str = Field(min_length=1)
@@ -162,7 +178,7 @@ class DescriptionRecord(SavedRecordBase):
     truncated: bool
     description: str
     evidence: list[SavedEvidence]
-    genre: str
+    format: str
     topic: str
     problems: str
     main_language: str
@@ -319,7 +335,7 @@ def make_record(document: InputDocument, seen_text: str, truncated: bool, answer
         truncated=truncated,
         description=answer.description,
         evidence=evidence,
-        genre=answer.genre,
+        format=answer.format,
         topic=answer.topic,
         problems=answer.problems,
         main_language=answer.main_language,

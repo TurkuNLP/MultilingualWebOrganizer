@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=embed_other_bad
-#SBATCH --account=project_2006385
+#SBATCH --account=project_2020507
 #SBATCH --partition=gpumedium
 #SBATCH --time=02:00:00
 #SBATCH --nodes=1
@@ -11,7 +11,7 @@
 
 # Embed the English descriptions made by array_describe_other_bad.sh with
 # Qwen/Qwen3-Embedding-8B (scripts/data_processing/embed_descriptions.py): one array per
-# description field (genre, topic, problems, description), 1024 dimensions each.
+# description field (format, topic, problems, description), 1024 dimensions each.
 # Run it after every description task has finished: the script stops unless every extracted
 # page of a language is either described or listed in <language>.failed.jsonl (failed pages
 # are not embedded; metadata.json counts them).
@@ -22,8 +22,9 @@
 # Or chain it to the description array:
 #   sbatch --dependency=afterok:<array job id> embed_other_bad_descriptions.sh
 #
-# Output: results/other_bad_descriptions/Qwen3.8-27B/embeddings/Qwen3-Embedding-8B/
-#   {index.tsv, metadata.json, genre.npy, topic.npy, problems.npy, description.npy}
+# Output: results/other_bad_descriptions_v2/Qwen3.8-27B/embeddings/Qwen3-Embedding-8B/
+#   {index.tsv, metadata.json, format.npy, topic.npy, problems.npy, description.npy}
+# (prompt version 2; the version 1 embeddings stay under results/other_bad_descriptions/).
 
 module purge
 module load python-vllm/0.19.1
@@ -51,7 +52,7 @@ export VLLM_CACHE_ROOT="$cache_base_dir/vllm"
 mkdir -p "$HF_HOME" "$HF_DATASETS_CACHE" "$HF_HUB_CACHE" "$VLLM_CACHE_ROOT"
 
 model="Qwen/Qwen3-Embedding-8B"
-descriptions_dir="$base_dir/results/other_bad_descriptions/Qwen3.8-27B"
+descriptions_dir="$base_dir/results/other_bad_descriptions_v2/Qwen3.8-27B"
 output_dir="$descriptions_dir/embeddings/${model##*/}"
 
 echo "Job $SLURM_JOB_ID on $(hostname) at $(date)"

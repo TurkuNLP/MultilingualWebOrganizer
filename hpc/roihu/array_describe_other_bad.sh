@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=describe_other_bad
-#SBATCH --account=project_2006385
+#SBATCH --account=project_2020507
 #SBATCH --partition=gpumedium
 #SBATCH --time=08:00:00
 #SBATCH --nodes=1
@@ -15,6 +15,11 @@
 # One array task per language; the inputs are the train-split pages of all three collections
 # (clean, noisy, poor), extracted by scripts/data_analysis/extract_top_label_documents.py.
 #
+# Prompt version 2 (2026-12-21): the fields are tied to the labelling task ("format" instead of
+# "genre"; "problems" = what keeps the page from getting a proper topic or format label). The
+# version 1 outputs stay in results/other_bad_descriptions/Qwen3.8-27B; version 1 took 11-35
+# minutes per language.
+#
 # How to run on Roihu (submit from this directory so relative log paths resolve):
 #   cd /scratch/project_2020507/users/tarkkaot/MultilingualWebOrganizer/hpc/roihu
 #   sbatch array_describe_other_bad.sh
@@ -26,7 +31,7 @@
 # English. A task that runs out of time or stalls (20 minutes without a finished batch) can
 # be submitted again; it resumes from the descriptions already written.
 #
-# Output: results/other_bad_descriptions/Qwen3.8-27B/<language>.jsonl, and
+# Output: results/other_bad_descriptions_v2/Qwen3.8-27B/<language>.jsonl, and
 # <language>.failed.jsonl for pages without a valid answer after 4 attempts (with the
 # errors). The task stops if every page of a batch fails or more than 5% of pages fail.
 
@@ -70,7 +75,7 @@ mkdir -p "$HF_HOME" "$HF_DATASETS_CACHE" "$HF_HUB_CACHE" "$VLLM_CACHE_ROOT"
 model="Qwen/Qwen3.8-27B"
 input_jsonl="$base_dir/results/statistics/other_bad_examples/${language}.jsonl"
 # ${model##*/} drops the organization prefix, e.g. Qwen3.8-27B.
-output="$base_dir/results/other_bad_descriptions/${model##*/}/${language}.jsonl"
+output="$base_dir/results/other_bad_descriptions_v2/${model##*/}/${language}.jsonl"
 tensor_parallel_size="${SLURM_GPUS_ON_NODE:?no GPU count from SLURM; request GPUs with --gres=gpu:gh200:N}"
 
 max_documents_args=()

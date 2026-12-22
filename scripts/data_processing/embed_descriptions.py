@@ -1,7 +1,7 @@
 """Embed the English page descriptions of ``describe_documents.py`` with Qwen3-Embedding.
 
-Each chosen field of the descriptions (by default genre, topic, problems and description) is
-embedded separately, so the clustering can use the field that suits the question: genre for
+Each chosen field of the descriptions (by default format, topic, problems and description) is
+embedded separately, so the clustering can use the field that suits the question: format for
 format Other, problems for Bad example, and so on. Qwen3-Embedding takes an instruction before
 the text; each field has its own (``FIELD_INSTRUCTIONS``).
 
@@ -23,10 +23,10 @@ Outputs in ``--output-dir``:
 
 Example:
     python scripts/data_processing/embed_descriptions.py \\
-        --descriptions-dir results/other_bad_descriptions/Qwen3.8-27B \\
+        --descriptions-dir results/other_bad_descriptions_v2/Qwen3.8-27B \\
         --input-dir results/statistics/other_bad_examples \\
         --languages thai swahili \\
-        --output-dir results/other_bad_descriptions/Qwen3.8-27B/embeddings/Qwen3-Embedding-8B
+        --output-dir results/other_bad_descriptions_v2/Qwen3.8-27B/embeddings/Qwen3-Embedding-8B
 """
 
 from __future__ import annotations
@@ -44,9 +44,12 @@ import numpy as np
 LOGGER = logging.getLogger(__name__)
 
 FIELD_INSTRUCTIONS = {
-    "genre": "Given the genre of a web page, find web pages of the same genre",
+    "format": "Given the format of a web page, find web pages of the same format",
     "topic": "Given the topic of a web page, find web pages on the same topic",
-    "problems": "Given the quality problems of a web page, find web pages with the same problems",
+    "problems": (
+        "Given what keeps a web page from getting a proper topic or format label, "
+        "find web pages with the same problems"
+    ),
     "description": "Given a description of a web page, find web pages of the same kind",
 }
 
