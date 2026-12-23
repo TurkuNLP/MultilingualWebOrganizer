@@ -5,11 +5,14 @@ Each release folder holds what a user of the model needs and nothing else: ``mod
 and a ``config.json`` that is the checkpoint's with the labels renamed for display
 (``label_display.DISPLAY_NAMES``: "Bad example" -> "Incoherent"). The label order, the weights
 and therefore every logit stay the same. The training checkpoints are not changed, so
-``classify_hplt.py`` and the analysis scripts keep reading the stored names.
+``classify_hplt.py`` and the analysis scripts keep reading the stored names. The figures that the
+model card shows (``CARD_FIGURES``) are linked into every folder too, because the same card is
+the README of all four models and refers to them by relative path.
 
 Output: ``<repo>/results/models/release/<name>/`` for every name in ``MODELS``; upload these
 folders to Hugging Face (uploading reads the files behind the symlinks). A folder that already
-exists is left alone if it matches what would be written, and is an error otherwise.
+exists is left alone if it matches what would be written. Links missing from it (files added to
+the release since it was made) are added; anything else that differs is an error.
 
 Usage::
 
@@ -40,6 +43,9 @@ MODELS = {   # release name (as on Hugging Face) -> run folder under results/mod
     "HPLT-WebOrganizer-format-nourl": "format/hplt-finetune-nourl/mmbert-format-nourl-1",
 }
 LINKED_FILES = ("model.safetensors", "tokenizer.json", "tokenizer_config.json")
+CARD_FIGURES = {   # file name in the release folder -> figure in the repo (made by notebooks/classifier_final.ipynb)
+    "accuracy_by_language.png": "results/figures/paper_accuracy_by_language.png",
+}
 VERIFY_INPUTS = (
     "https://www.example.it/pagina-non-trovata\n\nPagina non trovata.",
     "https://example.org/recipes/bread\n\nMix the flour, water, salt and yeast, knead for ten minutes "
@@ -94,35 +100,46 @@ def make_release(name: str, run: str) -> Path:
         The release folder.
 
     Raises:
-        FileNotFoundError: If a checkpoint file is missing.
-        FileExistsError: If the release folder exists and differs from what would be written.
+        FileNotFoundError: If a checkpoint file or a card figure is missing.
+        FileExistsError: If the release folder exists and differs from what would be written in
+            anything but missing links.
     """
     source = REPO / "results" / "models" / run / CHECKPOINT
     target = REPO / "results" / "models" / "release" / name
-    for file_name in ("config.json", *LINKED_FILES):
-        if not (source / file_name).is_file():
-            raise FileNotFoundError(f"{source / file_name} is missing")
+    sources = {file_name: source / file_name for file_name in LINKED_FILES}
+    sources |= {file_name: REPO / path for file_name, path in CARD_FIGURES.items()}
+    for path in (source / "config.json", *sources.values()):
+        if not path.is_file():
+            raise FileNotFoundError(f"{path} is missing")
     config_text = json.dumps(release_config(json.loads((source / "config.json").read_text(encoding="utf-8"))),
                              indent=2, ensure_ascii=False) + "\n"
-    links = {file_name: (source / file_name).relative_to(target, walk_up=True) for file_name in LINKED_FILES}
+    links = {file_name: path.relative_to(target, walk_up=True) for file_name, path in sources.items()}
 
     if target.exists():
-        expected = {"config.json", *LINKED_FILES}
+        expected = {"config.json", *links}
         present = {path.name for path in target.iterdir()}
-        same = (present == expected
+        same = (present <= expected and "config.json" in present
                 and (target / "config.json").read_text(encoding="utf-8") == config_text
-                and all((target / f).is_symlink() and (target / f).readlink() == link for f, link in links.items()))
+                and all((target / f).is_symlink() and (target / f).readlink() == link
+                        for f, link in links.items() if f in present))
         if not same:
             raise FileExistsError(f"{target} exists and differs from what would be written; remove it to remake it")
-        LOGGER.info("%s is up to date", target)
+        missing = sorted(expected - present)
+        for file_name in missing:
+            (target / file_name).symlink_to(links[file_name])
+        if missing:
+            LOGGER.info("%s: linked the missing %s", target, ", ".join(missing))
+        else:
+            LOGGER.info("%s is up to date", target)
         return target
 
     target.mkdir(parents=True)
     for file_name, link in links.items():
         (target / file_name).symlink_to(link)
     (target / "config.json").write_text(config_text, encoding="utf-8")
-    LOGGER.info("%s: written (config renamed: %s; %s linked to %s)", target,
-                ", ".join(f"{a} -> {b}" for a, b in DISPLAY_NAMES.items()), ", ".join(LINKED_FILES), source)
+    LOGGER.info("%s: written (config renamed: %s; %s linked to %s; card figures %s linked)", target,
+                ", ".join(f"{a} -> {b}" for a, b in DISPLAY_NAMES.items()), ", ".join(LINKED_FILES), source,
+                ", ".join(CARD_FIGURES))
     return target
 
 
